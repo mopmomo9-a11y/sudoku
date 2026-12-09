@@ -62,6 +62,10 @@ tr.click{cursor:pointer}
 .track{position:relative;height:8px;margin:4px 0 2px}
 .track i{position:absolute;top:0;width:2px;height:8px;background:var(--dg)}
 input[type=range]{width:100%;padding:0;border:none;background:transparent}
+.playarea{position:relative}
+.cd{position:absolute;inset:-4px;background:var(--bg);display:none;align-items:center;justify-content:center;flex-direction:column;z-index:3;border-radius:8px}
+.cd b{font-size:110px;line-height:1;font-weight:700}
+.cd span{color:var(--tx2);font-size:14px;margin-top:8px}
 #fx{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
 .emo{position:absolute;bottom:22%;text-align:center;opacity:0;animation:emo 3s ease-out forwards}
 .emo img{display:block;width:96px;height:96px;margin:0 auto}
@@ -398,7 +402,7 @@ const STICKERS = ['빨리!', '아직?', 'ㅋㅋㅋ', '할 수 있다', '거기 �
 const POLITE = ['1f44b', '1f64f', '1f60a', '1f91d', '2764_fe0f', '1f917', '1f64c', '1f44f', '1f389', '1f3c6', '2615', '1fae1'];
 const POLITE_TXT = ['안녕하세요', '잘 부탁해요', '수고하셨어요', 'GG', '한 판 더?', '축하해요'];
 const emoUrl = c => `https://fonts.gstatic.com/s/e/notoemoji/latest/${c}/512.webp`;
-const EMO_COOL = 8000;
+const emoCool = () => curGame()?.status === 'playing' ? 8000 : 3000;
 function showEmote(v) {
   if (!v || !v.e || now() - (v.at || 0) > 4000 || $fx.children.length >= 4) return;
   const k = +v.e.slice(1), ty = v.e[0];
@@ -412,7 +416,7 @@ function showEmote(v) {
   setTimeout(() => el.remove(), 3100);
 }
 function sendEmote(e) {
-  const left = S.emoAt + EMO_COOL - Date.now();
+  const left = S.emoAt + emoCool() - Date.now();
   if (left > 0) return toast(Math.ceil(left / 1000) + '초 후에 보낼 수 있습니다');
   S.emoAt = Date.now();
   push(ref(db, `emotes/${S.room}`), { pid: S.pid, name: S.name, e, at: serverTimestamp() }).catch(err => { S.emoAt = 0; toast('전송 실패: ' + (err.code || err.message)); });
@@ -474,6 +478,7 @@ async function place(i, n) {
   const g = curGame(), p = me(), gid = S.gameId;
   if (!g || !p || p.state !== 'playing' || g.puzzle[i] !== '.') return;
   if (p.lockUntil && now() < p.lockUntil) return;
+  if (now() < g.startAt) return;
   const b = p.board.split(''), v = b[i] === String(n) ? 0 : n;
   b[i] = v ? String(v) : '.';
   const bs = b.join(''), filled = b.filter(c => c !== '.').length, instant = g.settings.reveal === 'instant';
@@ -527,8 +532,8 @@ async function startGame() {
   try {
     const { puzzle } = SD.generate(st.difficulty);
     const gid = push(ref(db, `games/${S.room}`)).key;
-    await set(ref(db, `games/${S.room}/${gid}`), { host: S.pid, settings: st, puzzle, startAt: serverTimestamp(), status: 'playing' });
-    const startAt = (await get(ref(db, `games/${S.room}/${gid}/startAt`))).val();
+    const startAt = Math.round(now()) + 4000;
+    await set(ref(db, `games/${S.room}/${gid}`), { host: S.pid, settings: st, puzzle, startAt, status: 'playing' });
     S.games[gid] = { host: S.pid, settings: st, puzzle, startAt, status: 'playing' };
     await joinGame(gid, startAt);
     await set(ref(db, `rooms/${S.room}/currentGameId`), gid);
@@ -585,8 +590,10 @@ function viewPlay(g, p) {
   for (let n = 1; n <= 9; n++) pad += `<button data-act="num" data-n="${n}" class="${S.sticky === n ? 'on' : ''} ${cnt[n] >= 9 ? 'used' : ''}">${n}</button>`;
   return `<div class="top"><div><span class="timer" id="timer">0:00</span><span class="pen" id="pen"></span></div>
       <div><span class="muted">${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span> <button class="sm danger" data-act="giveup">포기</button></div></div>
+    <div class="playarea">
     ${boardHTML(p.board, g.puzzle, { sel: S.sel, hi, sol: instant ? S.solStr : null, click: true })}
     <div class="padwrap"><div class="pad">${pad}</div><div class="lock" id="lock" style="display:none"></div></div>
+    <div class="cd" id="cd"><b id="cdN"></b><span>${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span></div></div>
     ${playersHTML(g)}`;
 }
 
@@ -689,13 +696,20 @@ function render() {
 
 function tick() {
   const eb = document.getElementById('emobar');
-  if (eb) eb.classList.toggle('cool', Date.now() - S.emoAt < EMO_COOL);
+  if (eb) eb.classList.toggle('cool', Date.now() - S.emoAt < emoCool());
   const g = curGame(), p = me();
   if (!g) return;
   const el = document.getElementById('elapsed');
   if (el) el.textContent = fmt((now() - g.startAt) / 1000);
   if (!p || p.state !== 'playing') return;
   const t = document.getElementById('timer'); if (t) t.textContent = fmt((now() - g.startAt) / 1000);
+  const cd = document.getElementById('cd');
+  if (cd) {
+    const left = g.startAt - now();
+    if (left > 0) { cd.style.display = 'flex'; document.getElementById('cdN').textContent = Math.min(3, Math.ceil(left / 1000)); }
+    else if (left > -700) { cd.style.display = 'flex'; document.getElementById('cdN').textContent = '시작!'; }
+    else cd.style.display = 'none';
+  }
   const pen = document.getElementById('pen');
   if (pen) pen.textContent = g.settings.reveal === 'instant' && p.penaltySec ? '+' + fmt(p.penaltySec) : '';
   const lk = document.getElementById('lock');
