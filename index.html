@@ -395,11 +395,14 @@ function eraseWrong(gid, k, val) {
 // ---------- emotes ----------
 const EMOS = ['1f480', '1f92f', '1f971', '1fae0', '1f9e0', '1f525', '1f923', '1f605', '1f631', '1f9d0', '1f975', '1f635_200d_1f4ab', '1f440', '1fae1', '1f921', '1f389', '1f44f', '1f634'];
 const STICKERS = ['빨리!', '아직?', 'ㅋㅋㅋ', '할 수 있다', '거기 아냐', '9 어딨냐', '침착해'];
+const POLITE = ['1f44b', '1f64f', '1f60a', '1f91d', '2764_fe0f', '1f917', '1f64c', '1f44f', '1f389', '1f3c6', '2615', '1fae1'];
+const POLITE_TXT = ['안녕하세요', '잘 부탁해요', '수고하셨어요', 'GG', '한 판 더?', '축하해요'];
 const emoUrl = c => `https://fonts.gstatic.com/s/e/notoemoji/latest/${c}/512.webp`;
 const EMO_COOL = 8000;
 function showEmote(v) {
   if (!v || !v.e || now() - (v.at || 0) > 4000 || $fx.children.length >= 4) return;
-  const k = +v.e.slice(1), em = v.e[0] === 'e' ? EMOS[k] : null, st = v.e[0] === 't' ? STICKERS[k] : null;
+  const k = +v.e.slice(1), ty = v.e[0];
+  const em = ty === 'e' ? EMOS[k] : ty === 'p' ? POLITE[k] : null, st = ty === 't' ? STICKERS[k] : ty === 'q' ? POLITE_TXT[k] : null;
   if (!em && !st) return;
   const el = document.createElement('div');
   el.className = 'emo';
@@ -412,7 +415,7 @@ function sendEmote(e) {
   const left = S.emoAt + EMO_COOL - Date.now();
   if (left > 0) return toast(Math.ceil(left / 1000) + '초 후에 보낼 수 있습니다');
   S.emoAt = Date.now();
-  push(ref(db, `emotes/${S.room}`), { pid: S.pid, name: S.name, e, at: serverTimestamp() }).catch(() => toast('전송 실패'));
+  push(ref(db, `emotes/${S.room}`), { pid: S.pid, name: S.name, e, at: serverTimestamp() }).catch(err => { S.emoAt = 0; toast('전송 실패: ' + (err.code || err.message)); });
   tick();
 }
 
@@ -634,7 +637,7 @@ function viewResults() {
   else if (claim && claim.pid !== S.pid) bottom = `<div class="card muted">${esc(claim.name)}님이 새 게임을 준비 중입니다…</div>`;
   else bottom = `<button class="pri" data-act="new" style="width:100%;padding:13px">새 게임</button>`;
   if (!fins.length) return `<div class="card"><p><b>첫 게임을 시작하세요</b></p><p class="muted">링크를 복사해 친구에게 보내고, 모두 들어오면 새 게임을 누르세요.</p></div>
-    ${presenceHTML()}${bottom}`;
+    ${presenceHTML()}${politeHTML()}${bottom}`;
   if (!S.viewGameId || !S.games[S.viewGameId]) S.viewGameId = fins[0][0];
   const vg = S.games[S.viewGameId];
   const sel = fins.length > 1 ? `<select data-act="pickgame">${fins.map(([id, g], i) => `<option value="${id}" ${id === S.viewGameId ? 'selected' : ''}>${fins.length - i}번째 게임 · ${LEVEL[g.settings.difficulty]}</option>`).join('')}</select>` : '';
@@ -657,7 +660,13 @@ function viewResults() {
   return `<div class="card"><div class="row" style="margin-bottom:8px"><div class="chips">
       <span class="chip ${S.tab === 'this' ? 'on' : ''}" data-act="tab" data-v="this">이번 판</span>
       <span class="chip ${S.tab === 'total' ? 'on' : ''}" data-act="tab" data-v="total">누적</span></div>${S.tab === 'this' ? sel : ''}</div>
-    ${table}</div>${presenceHTML()}${bottom}`;
+    ${table}</div>${presenceHTML()}${politeHTML()}${bottom}`;
+}
+
+function politeHTML() {
+  return `<div class="card"><div class="muted">인사 보내기</div><div id="emobar"><div class="emobar">${POLITE.map((c, i) => `<button data-act="emo" data-e="p${i}"><img src="${emoUrl(c)}" alt="" loading="lazy"></button>`).join('')}</div>
+    <div class="tsbar">${POLITE_TXT.map((t, i) => `<button data-act="emo" data-e="q${i}">${t}</button>`).join('')}</div></div>
+    <p class="muted" style="font-size:11px;margin:8px 0 0">애니메이션 이모지: Google Noto Emoji (CC BY 4.0)</p></div>`;
 }
 
 function presenceHTML() {
