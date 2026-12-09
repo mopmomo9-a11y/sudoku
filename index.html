@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>스도쿠 대전</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--tx:#1d1d1b;--tx2:#6b6a66;--bd:#dcdad3;--bd2:#5f5e5a;--ac:#2f6fd6;--acbg:#e3ecfb;--peer:#f1f0ec;--dg:#c93a3a;--dgbg:#fbe6e6;--ok:#2e8b57;--btn:#1d1d1b;--onbtn:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#222220;--tx:#ecebe7;--tx2:#a3a29d;--bd:#3a3936;--bd2:#9a9993;--ac:#7fb0ff;--acbg:#1f3050;--peer:#2a2a28;--dg:#ef7b7b;--dgbg:#4a2323;--ok:#5cc28a;--btn:#ecebe7;--onbtn:#161615}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;-webkit-tap-highlight-color:transparent}
+#app{max-width:480px;margin:0 auto;padding:12px 12px 40px}
+h1{font-size:20px;font-weight:600;margin:8px 0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+.muted{color:var(--tx2);font-size:13px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+button{font:inherit;color:var(--tx);background:transparent;border:1px solid var(--bd2);border-radius:8px;padding:9px 12px;cursor:pointer}
+button.pri{background:var(--btn);color:var(--onbtn);border-color:var(--btn)}
+button.sm{padding:4px 10px;font-size:13px}
+button.danger{color:var(--dg);border-color:var(--dg)}
+button:disabled{opacity:.4}
+input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd2);border-radius:8px;padding:9px 10px;width:100%}
+select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd2);border-radius:8px;padding:6px 8px}
+label{display:block;font-size:13px;color:var(--tx2);margin:10px 0 4px}
+.err{color:var(--dg);font-size:13px;min-height:18px;margin-top:6px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:6px 12px;border-radius:999px;border:1px solid var(--bd2);font-size:14px;cursor:pointer;user-select:none}
+.chip.on{background:var(--acbg);color:var(--ac);border-color:var(--ac)}
+.chip.off{opacity:.35;pointer-events:none}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.timer{font-size:20px;font-variant-numeric:tabular-nums;font-weight:600}
+.pen{color:var(--dg);font-size:14px;margin-left:6px}
+.board{display:grid;grid-template-columns:repeat(9,1fr);border:2px solid var(--bd2);background:var(--card);user-select:none;touch-action:manipulation}
+.cell{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:clamp(17px,6vw,26px);border-right:1px solid var(--bd);border-bottom:1px solid var(--bd);cursor:pointer}
+.cell.br{border-right:2px solid var(--bd2)}.cell.bb{border-bottom:2px solid var(--bd2)}
+.cell.g{font-weight:700}.cell.u{color:var(--ac)}
+.cell.peer{background:var(--peer)}.cell.same{background:var(--acbg)}
+.cell.wrong{background:var(--dgbg);color:var(--dg)}
+.cell.sel{box-shadow:inset 0 0 0 2px var(--ac)}
+.padwrap{position:relative;margin:12px 0}
+.pad{display:grid;grid-template-columns:repeat(9,1fr);gap:4px}
+.pad button{padding:12px 0;font-size:20px}
+.pad button.on{background:var(--btn);color:var(--onbtn)}
+.pad button.used{opacity:.25}
+.lock{position:absolute;inset:0;background:var(--dgbg);color:var(--dg);display:flex;align-items:center;justify-content:center;border-radius:8px;font-weight:600}
+.plist .p{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--bd);font-size:14px}
+.plist .p:last-child{border-bottom:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--bd)}
+.dot.on{background:var(--ok)}
+.me{font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:8px 4px;border-bottom:1px solid var(--bd)}
+tr.click{cursor:pointer}
+.r{text-align:right}
+.bar{height:6px;background:var(--peer);border-radius:3px;overflow:hidden;margin:6px 0 10px}
+.bar>div{height:100%;background:var(--ac)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--btn);color:var(--onbtn);padding:10px 16px;border-radius:8px;font-size:14px;display:none;z-index:20}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:10;overflow:auto}
+#ov .in{max-width:480px;margin:20px auto;background:var(--bg);border-radius:12px;padding:12px}
+.track{position:relative;height:8px;margin:4px 0 2px}
+.track i{position:absolute;top:0;width:2px;height:8px;background:var(--dg)}
+input[type=range]{width:100%;padding:0;border:none;background:transparent}
+</style>
+</head>
+<body>
+<div id="app"><p class="muted">불러오는 중…</p></div>
+<div id="ov"></div>
+<div id="toast"></div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getDatabase, ref, get, set, update, push, onValue, runTransaction, serverTimestamp, onDisconnect, remove } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBslZxzIy5xfzgQSjly_40jicyCjSveTnk",
+  authDomain: "sudoku-5cb5c.firebaseapp.com",
+  databaseURL: "https://sudoku-5cb5c-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "sudoku-5cb5c",
+  storageBucket: "sudoku-5cb5c.firebasestorage.app",
+  messagingSenderId: "375447173166",
+  appId: "1:375447173166:web:8567ac6237d9b2877e47bf"
+};
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+const db = getDatabase(fb);
+
+// ===== SUDOKU START =====
+const SD = (() => {
+  const ROW = i => (i / 9) | 0, COL = i => i % 9, BOX = i => ((ROW(i) / 3) | 0) * 3 + ((COL(i) / 3) | 0);
+  const pop = m => { let n = 0; while (m) { m &= m - 1; n++; } return n; };
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  function solve(grid, limit = 2, randomize = false) {
+    const g = grid.slice(), rows = Array(9).fill(0), cols = Array(9).fill(0), boxes = Array(9).fill(0);
+    for (let i = 0; i < 81; i++) {
+      const v = g[i]; if (!v) continue;
+      const b = 1 << v, r = ROW(i), c = COL(i), x = BOX(i);
+      if ((rows[r] | cols[c] | boxes[x]) & b) return { count: 0, solution: null };
+      rows[r] |= b; cols[c] |= b; boxes[x] |= b;
+    }
+    let count = 0, solution = null;
+    function rec() {
+      let best = -1, bestMask = 0, bestN = 10;
+      for (let i = 0; i < 81; i++) {
+        if (g[i]) continue;
+        const m = ~(rows[ROW(i)] | cols[COL(i)] | boxes[BOX(i)]) & 0x3FE, n = pop(m);
+        if (n < bestN) { bestN = n; best = i; bestMask = m; if (n <= 1) break; }
+      }
+      if (best < 0) { count++; if (!solution) solution = g.slice(); return count >= limit; }
+      if (bestN === 0) return false;
+      const ds = []; for (let d = 1; d <= 9; d++) if (bestMask & (1 << d)) ds.push(d);
+      if (randomize) shuffle(ds);
+      const r = ROW(best), c = COL(best), x = BOX(best);
+      for (const d of ds) {
+        const b = 1 << d; g[best] = d; rows[r] |= b; cols[c] |= b; boxes[x] |= b;
+        if (rec()) return true;
+        g[best] = 0; rows[r] &= ~b; cols[c] &= ~b; boxes[x] &= ~b;
+      }
+      return false;
+    }
+    rec();
+    return { count, solution };
+  }
+  const CLUES = { easy: 40, normal: 32, hard: 26 };
+  function generate(level) {
+    const full = solve(Array(81).fill(0), 1, true).solution;
+    const p = full.slice(), target = CLUES[level] || 32;
+    let clues = 81;
+    for (const i of shuffle([...Array(81).keys()])) {
+      if (clues <= target) break;
+      const t = p[i]; p[i] = 0;
+      if (solve(p, 2).count !== 1) p[i] = t; else clues--;
+    }
+    return { puzzle: toStr(p), solution: toStr(full) };
+  }
+  const toStr = a => a.map(v => v || '.').join('');
+  const fromStr = s => s.split('').map(c => c === '.' ? 0 : +c);
+  const solveStr = s => toStr(solve(fromStr(s), 2).solution);
+  return { solve, generate, toStr, fromStr, solveStr, ROW, COL, BOX };
+})();
+// ===== SUDOKU END =====
+
+// ---------- utils ----------
+const $app = document.getElementById('app'), $ov = document.getElementById('ov'), $toast = document.getElementById('toast');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const h = (sec / 3600) | 0, m = ((sec % 3600) / 60) | 0, s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const r1 = x => Math.round(x * 10) / 10;
+let toastT; const toast = msg => { $toast.textContent = msg; $toast.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => $toast.style.display = 'none', 2200); };
+const LEVEL = { easy: '쉬움', normal: '보통', hard: '어려움' };
+const pointsTable = n => n <= 1 ? [] : n === 2 ? [1] : (m => [3 * m, 2 * m, m])(Math.floor(n / 3));
+const roomCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[(Math.random() * A.length) | 0]; return s; };
+
+// ---------- state ----------
+const params = new URLSearchParams(location.search);
+const S = {
+  room: (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || null,
+  uid: null, pid: null, name: null,
+  roomData: null, games: {}, gameId: undefined,
+  sol: null, solStr: '', solFor: null,
+  sel: null, sticky: null, spect: null, choice: null, autoJoin: null,
+  tab: 'this', viewGameId: null, setup: null, ending: {}, offset: 0, rp: null
+};
+const now = () => Date.now() + S.offset;
+const curGame = () => S.gameId ? S.games[S.gameId] : null;
+const me = () => curGame()?.players?.[S.pid];
+const online = pid => !!S.roomData?.presence?.[pid]?.online;
+const claimValid = () => { const c = S.roomData?.claim; return c && c.at > now() - 60000 ? c : null; };
+const roomLink = () => location.origin + location.pathname + '?room=' + S.room;
+
+// ---------- auth & identity ----------
+let booted = false;
+onAuthStateChanged(auth, async u => {
+  if (!u) { try { await signInAnonymously(auth); } catch (e) { $app.innerHTML = '<p class="err">로그인 실패: ' + esc(e.message) + '</p>'; } return; }
+  if (booted) return; booted = true;
+  S.uid = u.uid;
+  try {
+    S.pid = (await get(ref(db, `users/${u.uid}`))).val();
+    if (S.pid) S.name = (await get(ref(db, `players/${S.pid}/name`))).val();
+  } catch (e) { S.pid = null; }
+  boot();
+});
+
+function boot() {
+  if (!S.pid || !S.name) return renderIdentity();
+  if (!S.room) return renderHome();
+  enterRoom();
+}
+
+async function renderIdentity() {
+  let names = {};
+  if (S.room) { try { names = (await get(ref(db, `names/${S.room}`))).val() || {}; } catch (e) {} }
+  const opts = Object.keys(names).sort().map(n => `<option value="${esc(names[n])}">${esc(n)}</option>`).join('');
+  $app.innerHTML = `
+    <h1>스도쿠 대전${S.room ? ' · 방 ' + esc(S.room) : ''}</h1>
+    <div class="card">
+      <div class="row"><b>처음 참여</b></div>
+      <label>닉네임</label><input id="nName" maxlength="12" placeholder="철수">
+      <label>PIN (숫자 4자리, 다른 기기에서 복구할 때 사용)</label><input id="nPin" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
+      <div class="err" id="nErr"></div>
+      <button class="pri" id="nGo" style="width:100%">참여하기</button>
+    </div>
+    ${opts ? `<div class="card">
+      <div class="row"><b>기존 참여자로 들어가기</b></div>
+      <label>닉네임</label><select id="oPid" style="width:100%">${opts}</select>
+      <label>PIN</label><input id="oPin" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
+      <div class="err" id="oErr"></div>
+      <button id="oGo" style="width:100%">들어가기</button>
+    </div>` : ''}
+    <div class="card">
+      <div class="row"><b>구글 계정으로 복구</b></div>
+      <p class="muted">전에 구글 계정을 연결해 둔 경우에만 됩니다.</p>
+      <button id="gGo" style="width:100%">구글로 로그인</button>
+    </div>`;
+  document.getElementById('nGo').onclick = async () => {
+    const name = document.getElementById('nName').value.trim(), pin = document.getElementById('nPin').value.trim(), err = document.getElementById('nErr');
+    if (!name) return err.textContent = '닉네임을 입력하세요';
+    if (!/^[0-9]{4}$/.test(pin)) return err.textContent = 'PIN은 숫자 4자리입니다';
+    if (names[name]) return err.textContent = '이미 있는 닉네임입니다';
+    try {
+      const pid = push(ref(db, 'players')).key;
+      await update(ref(db), { [`secrets/${pid}`]: { pin }, [`links/${pid}/${S.uid}`]: pin });
+      await set(ref(db, `users/${S.uid}`), pid);
+      await set(ref(db, `players/${pid}`), { name, createdAt: serverTimestamp() });
+      S.pid = pid; S.name = name; boot();
+    } catch (e) { err.textContent = '실패: ' + e.message; }
+  };
+  const oGo = document.getElementById('oGo');
+  if (oGo) oGo.onclick = async () => {
+    const pid = document.getElementById('oPid').value, pin = document.getElementById('oPin').value.trim(), err = document.getElementById('oErr');
+    try {
+      await set(ref(db, `links/${pid}/${S.uid}`), pin);
+    } catch (e) { return err.textContent = 'PIN이 맞지 않습니다'; }
+    await set(ref(db, `users/${S.uid}`), pid);
+    S.pid = pid; S.name = (await get(ref(db, `players/${pid}/name`))).val(); boot();
+  };
+  document.getElementById('gGo').onclick = async () => {
+    try { await signInWithPopup(auth, new GoogleAuthProvider()); location.reload(); }
+    catch (e) { toast('구글 로그인 실패'); }
+  };
+}
+
+async function linkGoogle() {
+  try {
+    await linkWithPopup(auth.currentUser, new GoogleAuthProvider());
+    await set(ref(db, `players/${S.pid}/google`), true);
+    toast('구글 계정이 연결됐습니다');
+  } catch (e) {
+    if (e.code === 'auth/credential-already-in-use') {
+      const cred = GoogleAuthProvider.credentialFromError(e);
+      if (cred && confirm('이 구글 계정은 다른 기록에 연결돼 있습니다. 그 기록으로 전환할까요?')) { await signInWithCredential(auth, cred); location.reload(); }
+    } else if (e.code === 'auth/provider-already-linked') toast('이미 연결돼 있습니다');
+    else toast('연결 실패: ' + e.code);
+  }
+}
+
+function renderHome() {
+  $app.innerHTML = `<h1>스도쿠 대전</h1>
+    <div class="card"><p>안녕하세요, <b>${esc(S.name)}</b>님</p>
+    <button class="pri" id="mk" style="width:100%">방 만들기</button>
+    <p class="muted">방을 만들고 링크를 친구에게 보내세요.</p></div>`;
+  document.getElementById('mk').onclick = async () => {
+    const code = roomCode();
+    try { await set(ref(db, `rooms/${code}/createdAt`), serverTimestamp()); location.href = '?room=' + code; }
+    catch (e) { toast('방 만들기 실패'); }
+  };
+}
+
+// ---------- room ----------
+async function enterRoom() {
+  try {
+    const c = await get(ref(db, `rooms/${S.room}/createdAt`));
+    if (!c.exists()) await set(ref(db, `rooms/${S.room}/createdAt`), serverTimestamp());
+    let owner = (await get(ref(db, `names/${S.room}/${S.name}`))).val();
+    while (owner && owner !== S.pid) {
+      const nn = (prompt(`이 방에 "${S.name}" 닉네임이 이미 있습니다. 다른 닉네임을 입력하세요.`) || '').trim();
+      if (!nn) continue;
+      owner = (await get(ref(db, `names/${S.room}/${nn}`))).val();
+      if (!owner) { await set(ref(db, `players/${S.pid}/name`), nn); S.name = nn; }
+    }
+    if (!owner) await set(ref(db, `names/${S.room}/${S.name}`), S.pid);
+  } catch (e) { $app.innerHTML = '<p class="err">방 입장 실패: ' + esc(e.message) + '</p>'; return; }
+
+  onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
+  const pRef = ref(db, `rooms/${S.room}/presence/${S.pid}`);
+  onValue(ref(db, '.info/connected'), s => {
+    if (!s.val()) return;
+    onDisconnect(pRef).update({ online: false, lastSeen: serverTimestamp() }).then(() =>
+      update(pRef, { name: S.name, online: true, lastSeen: serverTimestamp() }));
+  });
+  onValue(ref(db, `rooms/${S.room}`), s => { S.roomData = s.val() || {}; onData(); });
+  onValue(ref(db, `games/${S.room}`), s => { S.games = s.val() || {}; onData(); });
+  setInterval(tick, 250);
+}
+
+function onData() {
+  if (!S.roomData) return;
+  const gid = S.roomData.currentGameId || null;
+  if (gid !== S.gameId) {
+    const initial = S.gameId === undefined;
+    S.gameId = gid; S.sel = null; S.sticky = null; S.spect = null; S.choice = null; S.viewGameId = null;
+    if (gid && !initial) S.autoJoin = gid;
+  }
+  const g = curGame();
+  if (g && S.solFor !== S.gameId) { S.solStr = SD.solveStr(g.puzzle); S.sol = SD.fromStr(S.solStr); S.solFor = S.gameId; }
+  if (g && S.autoJoin === S.gameId) {
+    S.autoJoin = null;
+    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt) joinGame(S.gameId, g.startAt);
+  }
+  if (g && g.status === 'playing') checkEnd(S.gameId, g);
+  render();
+}
+
+async function joinGame(gid, joinAt) {
+  const g = S.games[gid];
+  await set(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), {
+    name: S.name, board: g.puzzle, filled: g.puzzle.replace(/\./g, '').length,
+    mistakes: 0, penaltySec: 0, lockUntil: 0, state: 'playing', joinAt
+  });
+}
+
+// ---------- end of game ----------
+async function checkEnd(gid, g) {
+  const ps = g.players || {}, ids = Object.keys(ps);
+  if (!ids.length || S.ending[gid]) return;
+  if (ids.some(p => ps[p].state === 'playing' && online(p))) return;
+  S.ending[gid] = true;
+  try {
+    const res = await runTransaction(ref(db, `games/${S.room}/${gid}/status`), cur => cur === 'playing' ? 'finished' : undefined);
+    if (res.committed) await finalize(gid);
+  } catch (e) { S.ending[gid] = false; }
+}
+
+async function finalize(gid) {
+  const g = (await get(ref(db, `games/${S.room}/${gid}`))).val();
+  const ps = g.players || {}, upd = {};
+  for (const [p, v] of Object.entries(ps)) {
+    if (v.state === 'playing') {
+      upd[`games/${S.room}/${gid}/players/${p}/state`] = 'gaveup';
+      v.state = 'gaveup';
+      v.endAt = S.roomData?.presence?.[p]?.lastSeen || now();
+    }
+  }
+  if (Object.keys(upd).length) await update(ref(db), upd);
+  const results = computeResults(g, ps);
+  await set(ref(db, `games/${S.room}/${gid}/results`), results);
+  for (const [p, r] of Object.entries(results)) {
+    await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), cur => {
+      cur = cur || { points: 0, wins: 0, played: 0 };
+      cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
+      return cur;
+    });
+  }
+}
+
+function computeResults(g, ps) {
+  const hidden = g.settings.reveal === 'hidden', fin = [], gave = [];
+  for (const [pid, v] of Object.entries(ps)) {
+    const pure = Math.max(0, ((v.endAt || g.startAt) - g.startAt) / 1000);
+    const row = { pid, name: v.name, mistakes: v.mistakes || 0, penaltySec: v.penaltySec || 0, pure, total: pure + (v.penaltySec || 0), joinAt: v.joinAt || g.startAt, endAt: v.endAt || g.startAt };
+    (v.state === 'done' ? fin : gave).push(row);
+  }
+  fin.sort(hidden ? (a, b) => a.mistakes - b.mistakes || a.total - b.total : (a, b) => a.total - b.total);
+  let n = fin.length;
+  if (fin.length) { const half = fin[0].pure / 2; for (const r of gave) if ((r.endAt - r.joinAt) / 1000 >= half) n++; }
+  const pts = pointsTable(n), out = {};
+  fin.forEach((r, i) => out[r.pid] = { name: r.name, state: 'done', rank: i + 1, totalSec: r1(r.total), pureSec: r1(r.pure), mistakes: r.mistakes, penaltySec: r.penaltySec, points: pts[i] || 0 });
+  gave.forEach(r => out[r.pid] = { name: r.name, state: 'gaveup', rank: 0, totalSec: 0, pureSec: 0, mistakes: r.mistakes, penaltySec: 0, points: 0 });
+  return out;
+}
+
+// ---------- play ----------
+async function place(i, n) {
+  const g = curGame(), p = me(), gid = S.gameId;
+  if (!g || !p || p.state !== 'playing' || g.puzzle[i] !== '.') return;
+  if (p.lockUntil && now() < p.lockUntil) return;
+  const b = p.board.split(''), v = b[i] === String(n) ? 0 : n;
+  b[i] = v ? String(v) : '.';
+  const bs = b.join(''), filled = b.filter(c => c !== '.').length, instant = g.settings.reveal === 'instant';
+  const upd = { board: bs, filled };
+  if (instant && v && v !== S.sol[i]) {
+    const m = (p.mistakes || 0) + 1; upd.mistakes = m;
+    if (g.settings.timePenalty) upd.penaltySec = (p.penaltySec || 0) + 30 * m;
+    if (g.settings.inputLock) upd.lockUntil = now() + 30 * m * 1000;
+  }
+  let done = false;
+  if (instant) done = bs === S.solStr;
+  else if (filled === 81) {
+    done = true;
+    let w = 0; for (let k = 0; k < 81; k++) if (bs[k] !== S.solStr[k]) w++;
+    upd.mistakes = w; upd.penaltySec = g.settings.timePenalty ? 15 * w * (w + 1) : 0;
+  }
+  if (done) { upd.state = 'done'; upd.endAt = serverTimestamp(); S.sel = null; S.sticky = null; }
+  push(ref(db, `moves/${S.room}/${gid}/${S.pid}`), { t: r1((now() - g.startAt) / 1000), c: i, v });
+  update(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), upd).catch(e => toast('저장 실패'));
+}
+
+function tapCell(i) {
+  const p = me(); if (!p || p.state !== 'playing') return;
+  if (S.sticky) { S.sel = i; place(i, S.sticky); render(); }
+  else { S.sel = S.sel === i ? null : i; render(); }
+}
+function tapNum(n) {
+  if (S.sticky === n) S.sticky = null;
+  else if (S.sticky) S.sticky = n;
+  else if (S.sel != null) { place(S.sel, n); return; }
+  else S.sticky = n;
+  render();
+}
+
+async function claimNew() {
+  try {
+    const r = await runTransaction(ref(db, `rooms/${S.room}/claim`), cur =>
+      (!cur || cur.at < now() - 60000 || cur.pid === S.pid) ? { pid: S.pid, name: S.name, at: now() - 2000 } : undefined);
+    if (!r.committed) return toast('다른 사람이 준비 중입니다');
+    const last = Object.values(S.games).sort((a, b) => (b.startAt || 0) - (a.startAt || 0))[0];
+    S.setup = Object.assign({ difficulty: 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {});
+    render();
+  } catch (e) { toast('실패: ' + e.message); }
+}
+
+async function startGame() {
+  const st = Object.assign({}, S.setup);
+  if (st.reveal === 'hidden') st.inputLock = false;
+  const btn = document.getElementById('startBtn'); if (btn) { btn.disabled = true; btn.textContent = '퍼즐 만드는 중…'; }
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const { puzzle } = SD.generate(st.difficulty);
+    const gid = push(ref(db, `games/${S.room}`)).key;
+    await set(ref(db, `games/${S.room}/${gid}`), { host: S.pid, settings: st, puzzle, startAt: serverTimestamp(), status: 'playing' });
+    const startAt = (await get(ref(db, `games/${S.room}/${gid}/startAt`))).val();
+    S.games[gid] = { host: S.pid, settings: st, puzzle, startAt, status: 'playing' };
+    await joinGame(gid, startAt);
+    await set(ref(db, `rooms/${S.room}/currentGameId`), gid);
+    await remove(ref(db, `rooms/${S.room}/claim`));
+    S.setup = null;
+  } catch (e) { toast('시작 실패: ' + e.message); render(); }
+}
+
+// ---------- rendering ----------
+function boardHTML(bs, puzzle, o = {}) {
+  const sel = o.sel ?? null, hi = o.hi || null;
+  let h = '<div class="board">';
+  for (let i = 0; i < 81; i++) {
+    const r = SD.ROW(i), c = SD.COL(i), ch = bs[i], given = puzzle[i] !== '.';
+    const cl = ['cell'];
+    if (c === 2 || c === 5) cl.push('br');
+    if (r === 2 || r === 5) cl.push('bb');
+    cl.push(given ? 'g' : 'u');
+    if (sel != null && i !== sel && (SD.ROW(sel) === r || SD.COL(sel) === c || SD.BOX(sel) === SD.BOX(i))) cl.push('peer');
+    if (hi && ch === String(hi)) cl.push('same');
+    if (!given && ch !== '.' && o.sol && ch !== o.sol[i]) cl.push('wrong');
+    if (i === sel) cl.push('sel');
+    h += `<div class="${cl.join(' ')}" ${o.click ? `data-act="cell" data-i="${i}"` : ''}>${ch === '.' ? '' : ch}</div>`;
+  }
+  return h + '</div>';
+}
+
+function playersHTML(g) {
+  const ps = g.players || {}, hidden = g.settings.reveal === 'hidden', playing = g.status === 'playing';
+  const rows = Object.entries(ps).sort((a, b) => (b[1].filled || 0) - (a[1].filled || 0)).map(([pid, v]) => {
+    let st;
+    if (v.state === 'done') st = '완료 ' + fmt(((v.endAt || 0) - g.startAt) / 1000 + (hidden && playing ? 0 : (v.penaltySec || 0)));
+    else if (v.state === 'gaveup') st = '포기';
+    else st = `${v.filled || 0}/81`;
+    if (!(hidden && playing) && v.state !== 'gaveup') st += ` · ✕${v.mistakes || 0}`;
+    return `<div class="p"><span class="${pid === S.pid ? 'me' : ''}"><span class="dot ${online(pid) ? 'on' : ''}"></span>${esc(v.name)}${pid === S.pid ? ' (나)' : ''}</span><span>${st}</span></div>`;
+  }).join('');
+  return `<div class="card plist"><div class="muted" style="margin-bottom:4px">참여자</div>${rows}</div>`;
+}
+
+function header() {
+  const linked = auth.currentUser?.providerData?.some(p => p.providerId === 'google.com');
+  return `<div class="top"><div><b>방 ${esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
+    <div><button class="sm" data-act="copy">링크 복사</button>${linked ? '' : ' <button class="sm" data-act="google">구글 연결</button>'}</div></div>`;
+}
+
+function viewPlay(g, p) {
+  const instant = g.settings.reveal === 'instant';
+  const hi = S.sticky || (S.sel != null && p.board[S.sel] !== '.' ? +p.board[S.sel] : null);
+  const cnt = Array(10).fill(0);
+  for (let k = 0; k < 81; k++) { const ch = p.board[k]; if (ch !== '.' && (!instant || ch === S.solStr[k])) cnt[+ch]++; }
+  let pad = '';
+  for (let n = 1; n <= 9; n++) pad += `<button data-act="num" data-n="${n}" class="${S.sticky === n ? 'on' : ''} ${cnt[n] >= 9 ? 'used' : ''}">${n}</button>`;
+  return `<div class="top"><div><span class="timer" id="timer">0:00</span><span class="pen" id="pen"></span></div>
+      <div><span class="muted">${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span> <button class="sm danger" data-act="giveup">포기</button></div></div>
+    ${boardHTML(p.board, g.puzzle, { sel: S.sel, hi, sol: instant ? S.solStr : null, click: true })}
+    <div class="padwrap"><div class="pad">${pad}</div><div class="lock" id="lock" style="display:none"></div></div>
+    ${playersHTML(g)}`;
+}
+
+function viewWatch(g, p) {
+  const others = Object.entries(g.players || {}).filter(([pid]) => pid !== S.pid);
+  if (!S.spect || !g.players?.[S.spect]) S.spect = (others.find(([, v]) => v.state === 'playing') || others[0] || [])[0] || null;
+  const t = S.spect ? g.players[S.spect] : null, hidden = g.settings.reveal === 'hidden';
+  let mine = '<p class="muted">관전 중입니다. 다음 게임부터 자동으로 참여합니다.</p>';
+  if (p?.state === 'done') mine = `<p><b>완료!</b> ${hidden ? '결과는 모두 끝나면 공개됩니다.' : '기록 ' + fmt(((p.endAt || 0) - g.startAt) / 1000 + (p.penaltySec || 0))}</p>`;
+  if (p?.state === 'gaveup') mine = '<p><b>포기했습니다.</b> 다른 사람을 관전할 수 있습니다.</p>';
+  const chips = others.map(([pid, v]) => `<span class="chip ${pid === S.spect ? 'on' : ''}" data-act="spect" data-pid="${pid}">${esc(v.name)}</span>`).join('');
+  return `<div class="card">${mine}</div>
+    ${others.length ? `<div class="chips" style="margin-bottom:8px">${chips}</div>` : ''}
+    ${t ? `<div class="row muted"><span>${esc(t.name)} · ${t.state === 'playing' ? '진행 중' : t.state === 'done' ? '완료' : '포기'}</span><span>${t.filled || 0}/81</span></div>
+      <div class="bar"><div style="width:${((t.filled || 0) / 81 * 100).toFixed(0)}%"></div></div>
+      ${boardHTML(t.board, g.puzzle, { sol: hidden ? null : S.solStr })}` : ''}
+    <div style="height:12px"></div>${playersHTML(g)}`;
+}
+
+function viewChoice(g) {
+  return `<div class="card"><p><b>진행 중인 게임이 있습니다</b></p>
+    <p class="muted">${LEVEL[g.settings.difficulty]} · ${g.settings.reveal === 'instant' ? '즉시' : '숨김'} · 경과 <span id="elapsed"></span></p>
+    <p class="muted">지금 참여해도 시간은 게임 시작 시각부터 잽니다.</p>
+    <div class="row" style="margin-top:10px"><button class="pri" data-act="joinnow" style="flex:1">지금 참여</button><button data-act="watch" style="flex:1">관전</button></div></div>
+    ${playersHTML(g)}`;
+}
+
+function setupHTML() {
+  const s = S.setup, ch = (k, v, label, extra = '') => `<span class="chip ${s[k] === v ? 'on' : ''} ${extra}" data-act="set" data-k="${k}" data-v="${v}">${label}</span>`;
+  const hidden = s.reveal === 'hidden';
+  const tg = (k, label) => `<span class="chip ${s[k] && !(hidden && k === 'inputLock') ? 'on' : ''} ${hidden && k === 'inputLock' ? 'off' : ''}" data-act="tog" data-k="${k}">${label}</span>`;
+  return `<div class="card"><b>새 게임 설정</b>
+    <label>난이도</label><div class="chips">${ch('difficulty', 'easy', '쉬움')}${ch('difficulty', 'normal', '보통')}${ch('difficulty', 'hard', '어려움')}</div>
+    <label>오답 표시</label><div class="chips">${ch('reveal', 'instant', '즉시 (빨간 칸)')}${ch('reveal', 'hidden', '숨김 (끝나고 공개)')}</div>
+    <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한')}</div>
+    <div class="row" style="margin-top:14px"><button data-act="cancelsetup" style="flex:1">취소</button><button class="pri" id="startBtn" data-act="start" style="flex:2">시작</button></div></div>`;
+}
+
+function viewResults() {
+  const fins = Object.entries(S.games).filter(([, g]) => g.status === 'finished').sort((a, b) => (b[1].startAt || 0) - (a[1].startAt || 0));
+  const claim = claimValid();
+  let bottom;
+  if (claim && claim.pid === S.pid && S.setup) bottom = setupHTML();
+  else if (claim && claim.pid !== S.pid) bottom = `<div class="card muted">${esc(claim.name)}님이 새 게임을 준비 중입니다…</div>`;
+  else bottom = `<button class="pri" data-act="new" style="width:100%;padding:13px">새 게임</button>`;
+  if (!fins.length) return `<div class="card"><p><b>첫 게임을 시작하세요</b></p><p class="muted">링크를 복사해 친구에게 보내고, 모두 들어오면 새 게임을 누르세요.</p></div>
+    ${presenceHTML()}${bottom}`;
+  if (!S.viewGameId || !S.games[S.viewGameId]) S.viewGameId = fins[0][0];
+  const vg = S.games[S.viewGameId];
+  const sel = fins.length > 1 ? `<select data-act="pickgame">${fins.map(([id, g], i) => `<option value="${id}" ${id === S.viewGameId ? 'selected' : ''}>${fins.length - i}번째 게임 · ${LEVEL[g.settings.difficulty]}</option>`).join('')}</select>` : '';
+  let table;
+  if (S.tab === 'this') {
+    const res = vg.results;
+    if (!res) table = '<p class="muted">집계 중…</p>';
+    else {
+      const rows = Object.entries(res).sort((a, b) => (a[1].rank || 99) - (b[1].rank || 99));
+      table = '<table>' + rows.map(([pid, r]) => `<tr class="click" data-act="replay" data-pid="${pid}">
+        <td>${r.rank || '-'}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td>
+        <td class="r">${r.state === 'done' ? fmt(r.totalSec) + (r.penaltySec ? ` <span class="pen">(+${fmt(r.penaltySec)})</span>` : '') : '포기'}</td>
+        <td class="r">${r.state === 'done' ? '✕' + r.mistakes : ''}</td><td class="r">${r.points ? '+' + r.points : ''}</td></tr>`).join('') + '</table><p class="muted">이름을 누르면 리플레이를 볼 수 있습니다.</p>';
+    }
+  } else {
+    const t = Object.entries(S.roomData.totals || {}).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins);
+    table = '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
+      t.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>';
+  }
+  return `<div class="card"><div class="row" style="margin-bottom:8px"><div class="chips">
+      <span class="chip ${S.tab === 'this' ? 'on' : ''}" data-act="tab" data-v="this">이번 판</span>
+      <span class="chip ${S.tab === 'total' ? 'on' : ''}" data-act="tab" data-v="total">누적</span></div>${S.tab === 'this' ? sel : ''}</div>
+    ${table}</div>${presenceHTML()}${bottom}`;
+}
+
+function presenceHTML() {
+  const ps = Object.entries(S.roomData.presence || {}).filter(([, v]) => v.online);
+  return `<p class="muted">접속 중 ${ps.length}명: ${ps.map(([, v]) => esc(v.name)).join(', ')}</p>`;
+}
+
+function render() {
+  if (!S.roomData) return;
+  const g = curGame(), p = me();
+  let body;
+  if (g && g.status === 'playing') {
+    if (p && p.state === 'playing') body = viewPlay(g, p);
+    else if (p || S.choice === 'watch') body = viewWatch(g, p);
+    else body = viewChoice(g);
+  } else body = viewResults();
+  $app.innerHTML = header() + body;
+  tick();
+}
+
+function tick() {
+  const g = curGame(), p = me();
+  if (!g) return;
+  const el = document.getElementById('elapsed');
+  if (el) el.textContent = fmt((now() - g.startAt) / 1000);
+  if (!p || p.state !== 'playing') return;
+  const t = document.getElementById('timer'); if (t) t.textContent = fmt((now() - g.startAt) / 1000);
+  const pen = document.getElementById('pen');
+  if (pen) pen.textContent = g.settings.reveal === 'instant' && p.penaltySec ? '+' + fmt(p.penaltySec) : '';
+  const lk = document.getElementById('lock');
+  if (lk) {
+    const left = (p.lockUntil || 0) - now();
+    if (left > 0) { lk.style.display = 'flex'; lk.textContent = '입력 제한 ' + fmt(left / 1000 + 0.999); }
+    else lk.style.display = 'none';
+  }
+}
+
+// ---------- events ----------
+$app.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const a = el.dataset.act;
+  if (a === 'cell') tapCell(+el.dataset.i);
+  else if (a === 'num') tapNum(+el.dataset.n);
+  else if (a === 'giveup') { if (confirm('포기할까요? 이번 판은 순위와 점수가 없습니다.')) update(ref(db, `games/${S.room}/${S.gameId}/players/${S.pid}`), { state: 'gaveup', endAt: serverTimestamp() }); }
+  else if (a === 'copy') { navigator.clipboard?.writeText(roomLink()).then(() => toast('링크를 복사했습니다'), () => prompt('링크를 복사하세요', roomLink())); }
+  else if (a === 'google') linkGoogle();
+  else if (a === 'spect') { S.spect = el.dataset.pid; render(); }
+  else if (a === 'joinnow') joinGame(S.gameId, serverTimestamp());
+  else if (a === 'watch') { S.choice = 'watch'; render(); }
+  else if (a === 'new') claimNew();
+  else if (a === 'set') { S.setup[el.dataset.k] = el.dataset.v; render(); }
+  else if (a === 'tog') { S.setup[el.dataset.k] = !S.setup[el.dataset.k]; render(); }
+  else if (a === 'cancelsetup') { S.setup = null; remove(ref(db, `rooms/${S.room}/claim`)); }
+  else if (a === 'start') startGame();
+  else if (a === 'tab') { S.tab = el.dataset.v; render(); }
+  else if (a === 'replay') openReplay(S.viewGameId, el.dataset.pid);
+});
+$app.addEventListener('change', e => { if (e.target.dataset.act === 'pickgame') { S.viewGameId = e.target.value; render(); } });
+
+// ---------- replay ----------
+async function openReplay(gid, pid) {
+  const g = S.games[gid]; if (!g) return;
+  const raw = (await get(ref(db, `moves/${S.room}/${gid}/${pid}`))).val() || {};
+  const moves = Object.keys(raw).sort().map(k => raw[k]);
+  const sol = SD.solveStr(g.puzzle), res = g.results?.[pid];
+  const max = Math.max(moves.length ? moves[moves.length - 1].t : 0, res?.pureSec || 0, 1);
+  S.rp = { g, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0 };
+  $ov.style.display = 'block';
+  drawReplay(true);
+}
+function replayBoard() {
+  const rp = S.rp, b = rp.g.puzzle.split('');
+  for (const m of rp.moves) { if (m.t > rp.t) break; b[m.c] = m.v ? String(m.v) : '.'; }
+  return b.join('');
+}
+function drawReplay(full) {
+  const rp = S.rp; if (!rp) return;
+  if (full) {
+    const ticks = rp.moves.filter(m => m.v && String(m.v) !== rp.sol[m.c]).map(m => `<i style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>`).join('');
+    $ov.innerHTML = `<div class="in"><div class="top"><b>${esc(rp.name)} 리플레이</b><button class="sm" data-rp="close">닫기</button></div>
+      <div id="rpBoard"></div>
+      <div class="track">${ticks}</div>
+      <input type="range" id="rpRange" min="0" max="${rp.max}" step="0.1" value="${rp.t}">
+      <div class="row"><button data-rp="play" id="rpPlay">재생</button><span id="rpTime" class="timer"></span><button data-rp="speed" id="rpSpeed">${rp.speed}x</button></div>
+      <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.</p></div>`;
+    document.getElementById('rpRange').oninput = e => { rp.t = +e.target.value; drawReplay(false); };
+  }
+  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.g.puzzle, { sol: rp.sol });
+  document.getElementById('rpTime').textContent = fmt(rp.t) + ' / ' + fmt(rp.max);
+  document.getElementById('rpRange').value = rp.t;
+  document.getElementById('rpPlay').textContent = rp.playing ? '일시정지' : '재생';
+}
+function replayLoop(ts) {
+  const rp = S.rp; if (!rp || !rp.playing) return;
+  const dt = rp.last ? (ts - rp.last) / 1000 : 0; rp.last = ts;
+  rp.t = Math.min(rp.max, rp.t + dt * rp.speed);
+  if (rp.t >= rp.max) rp.playing = false;
+  drawReplay(false);
+  if (rp.playing) requestAnimationFrame(replayLoop);
+}
+$ov.addEventListener('click', e => {
+  const el = e.target.closest('[data-rp]'); const rp = S.rp;
+  if (!el) { if (e.target === $ov) { S.rp = null; $ov.style.display = 'none'; } return; }
+  const a = el.dataset.rp;
+  if (a === 'close') { S.rp = null; $ov.style.display = 'none'; }
+  else if (a === 'play') { if (rp.t >= rp.max) rp.t = 0; rp.playing = !rp.playing; rp.last = 0; drawReplay(false); if (rp.playing) requestAnimationFrame(replayLoop); }
+  else if (a === 'speed') { rp.speed = { 1: 2, 2: 4, 4: 8, 8: 1 }[rp.speed]; el.textContent = rp.speed + 'x'; }
+});
+</script>
+</body>
+</html>
