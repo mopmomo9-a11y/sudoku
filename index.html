@@ -106,7 +106,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 <div id="toast"></div>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, linkWithCredential } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getDatabase, ref, get, set, update, push, onValue, runTransaction, serverTimestamp, onDisconnect, remove, query, orderByChild, startAt, onChildAdded } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
@@ -321,11 +321,7 @@ async function renderIdentity() {
     await set(ref(db, `users/${S.uid}`), pid);
     S.pid = pid; S.name = (await get(ref(db, `players/${pid}/name`))).val(); boot();
   };
-  document.getElementById('gGo').onclick = async () => {
-    if (inApp()) return alert('카카오톡 등 앱 안의 브라우저에서는 구글 로그인이 막혀 있습니다. "다른 브라우저로 열기"로 크롬이나 사파리에서 진행해 주세요.');
-    try { await signInWithPopup(auth, new GoogleAuthProvider()); location.reload(); }
-    catch (e) { alert('구글 로그인 실패: ' + gErr(e)); }
-  };
+  document.getElementById('gGo').onclick = () => openGoogle('signin');
 }
 
 const G_ERR = {
@@ -341,21 +337,49 @@ const G_ERR = {
 const googleInfo = () => auth.currentUser?.providerData?.find(p => p.providerId === 'google.com') || null;
 const gErr = e => (G_ERR[e?.code] || '로그인 실패') + ` (${e?.code || e?.message || '알 수 없음'})`;
 const inApp = () => /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
-async function linkGoogle() {
+const GOOGLE_CLIENT_ID = '375447173166-7c7njclvs2k3qbqt2qcp5li7i88amgqt.apps.googleusercontent.com';
+let gisP = null;
+function loadGIS() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (!gisP) gisP = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+    sc.onload = () => res(); sc.onerror = () => { gisP = null; rej(new Error('구글 로그인 스크립트를 불러오지 못했습니다')); };
+    document.head.appendChild(sc);
+  });
+  return gisP;
+}
+// mode: 'link' (connect current player) | 'signin' (recover on a new browser)
+async function openGoogle(mode) {
   if (inApp()) return alert('카카오톡 등 앱 안의 브라우저에서는 구글 로그인이 막혀 있습니다. 오른쪽 위 메뉴에서 "다른 브라우저로 열기"를 눌러 크롬이나 사파리에서 진행해 주세요.');
+  $ov.style.display = 'block';
+  $ov.innerHTML = `<div class="in"><div class="top"><b>${mode === 'link' ? '구글 계정 연결' : '구글로 기록 복구'}</b><button class="sm" data-rp="close">닫기</button></div>
+    <p class="muted">${mode === 'link' ? '연결해 두면 다른 기기에서도 구글로 로그인해 같은 기록을 이어갈 수 있습니다.' : '전에 구글 계정을 연결해 둔 기록을 불러옵니다.'}</p>
+    <div id="gisBtn" style="display:flex;justify-content:center;min-height:48px;margin:16px 0"><span class="muted">불러오는 중…</span></div></div>`;
+  try { await loadGIS(); } catch (e) { document.getElementById('gisBtn').innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: r => onGoogleCred(mode, r), ux_mode: 'popup', auto_select: false, use_fedcm_for_button: true });
+  const box = document.getElementById('gisBtn'); if (!box) return;
+  box.innerHTML = '';
+  google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', locale: 'ko', width: 260 });
+}
+async function onGoogleCred(mode, resp) {
+  const cred = GoogleAuthProvider.credential(resp.credential);
+  const box = document.getElementById('gisBtn'); if (box) box.innerHTML = '<span class="muted">처리 중…</span>';
+  const close = () => { $ov.style.display = 'none'; $ov.innerHTML = ''; };
   try {
-    await linkWithPopup(auth.currentUser, new GoogleAuthProvider());
+    if (mode === 'signin') { await signInWithCredential(auth, cred); location.reload(); return; }
+    await linkWithCredential(auth.currentUser, cred);
     await set(ref(db, `players/${S.pid}/google`), true);
-    toast('구글 계정이 연결됐습니다');
-    S.onGoogle?.();
+    close(); toast('구글 계정이 연결됐습니다'); S.onGoogle?.();
   } catch (e) {
-    if (e.code === 'auth/credential-already-in-use') {
-      const cred = GoogleAuthProvider.credentialFromError(e);
-      if (cred && confirm('이 구글 계정은 다른 기록에 연결돼 있습니다. 그 기록으로 전환할까요?')) { await signInWithCredential(auth, cred); location.reload(); }
-    } else if (e.code === 'auth/provider-already-linked') toast('이미 연결돼 있습니다');
-    else alert('구글 연결 실패: ' + gErr(e));
+    if (e.code === 'auth/credential-already-in-use' || e.code === 'auth/email-already-in-use') {
+      close();
+      if (confirm('이 구글 계정은 다른 기록에 연결돼 있습니다. 그 기록으로 전환할까요?')) { await signInWithCredential(auth, cred); location.reload(); }
+    } else if (e.code === 'auth/provider-already-linked') { close(); toast('이미 연결돼 있습니다'); }
+    else { close(); alert('구글 연결 실패: ' + gErr(e)); }
   }
 }
+function linkGoogle() { return openGoogle('link'); }
 
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
