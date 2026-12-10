@@ -381,6 +381,25 @@ async function onGoogleCred(mode, resp) {
 }
 function linkGoogle() { return openGoogle('link'); }
 
+async function renameMe() {
+  const nn = (prompt('새 닉네임을 입력하세요 (12자 이내)', S.name) || '').trim().slice(0, 12);
+  if (!nn || nn === S.name) return;
+  if (/[.#$\[\]\/]/.test(nn)) return alert('닉네임에 . # $ [ ] / 는 쓸 수 없습니다');
+  const old = S.name, rooms = Object.keys((await get(ref(db, `players/${S.pid}/rooms`))).val() || {}), clash = [];
+  try {
+    for (const r of rooms) {
+      const owner = (await get(ref(db, `names/${r}/${nn}`))).val();
+      if (owner && owner !== S.pid) { clash.push(r); continue; }
+      if (!owner) await set(ref(db, `names/${r}/${nn}`), S.pid);
+      if ((await get(ref(db, `names/${r}/${old}`))).val() === S.pid) await remove(ref(db, `names/${r}/${old}`)).catch(() => {});
+    }
+    await set(ref(db, `players/${S.pid}/name`), nn);
+    S.name = nn;
+    toast('닉네임을 바꿨습니다');
+    if (clash.length) alert(`방 ${clash.join(', ')}에는 같은 닉네임이 이미 있어서, 그 방에 들어갈 때 다른 닉네임을 정하게 됩니다.`);
+  } catch (e) { alert('닉네임 변경 실패: ' + (e.code || e.message)); }
+}
+
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
   const H = { rooms: {}, stats: {} };
@@ -396,7 +415,7 @@ function renderHome() {
       st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
     $app.innerHTML = `<h1>스도쿠 대전</h1>
-      <div class="card"><p style="margin-top:0">안녕하세요, <b>${esc(S.name)}</b>님</p>
+      <div class="card"><div class="row" style="margin-bottom:12px"><span>안녕하세요, <b>${esc(S.name)}</b>님</span><button class="sm" data-h="rename" style="white-space:nowrap;flex-shrink:0">닉네임 변경</button></div>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
         ${(gi => gi ? `<p class="muted" style="margin:12px 0 0">구글 계정 연결됨 ✓ ${esc(gi.email || '')}<br>다른 기기에서도 구글로 로그인하면 같은 기록으로 이어집니다.</p>`
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
@@ -409,6 +428,7 @@ function renderHome() {
     const el = e.target.closest('[data-h]'); if (!el) return;
     const a = el.dataset.h;
     if (a === 'google') { S.onGoogle = draw; linkGoogle(); return; }
+    if (a === 'rename') { await renameMe(); draw(); return; }
     if (a === 'make' || a === 'solo') {
       const code = roomCode();
       try {
@@ -442,6 +462,7 @@ async function enterRoom() {
       if (!owner) { await set(ref(db, `players/${S.pid}/name`), nn); S.name = nn; }
     }
     if (!owner) await set(ref(db, `names/${S.room}/${S.name}`), S.pid);
+    set(ref(db, `players/${S.pid}/rooms/${S.room}`), true).catch(() => {});
   } catch (e) { $app.innerHTML = '<p class="err">방 입장 실패: ' + esc(e.message) + '</p>'; return; }
 
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
