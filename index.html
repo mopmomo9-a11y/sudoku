@@ -66,6 +66,24 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .cd{position:absolute;inset:-4px;background:var(--bg);display:none;align-items:center;justify-content:center;flex-direction:column;z-index:3;border-radius:8px}
 .cd b{font-size:110px;line-height:1;font-weight:700}
 .cd span{color:var(--tx2);font-size:14px;margin-top:8px}
+.st-play{color:var(--ac)}.st-done{color:var(--ok)}.st-gave{color:var(--tx2);text-decoration:line-through}
+.crown{font-size:13px;margin-left:3px}
+.crown1{width:22px;height:22px;vertical-align:-5px;margin-left:2px;filter:drop-shadow(0 0 3px #f5c542)}
+.grace{color:var(--dg);font-size:12px;margin-left:6px}
+.idle{background:var(--dgbg);color:var(--dg);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:14px;display:none}
+.rooms .rm{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd);cursor:pointer}
+.rooms .rm:last-child{border-bottom:none}
+.emo.rank b{font-size:20px;line-height:1.5}
+.ghost{font-size:13px;color:var(--tx2);margin:-4px 0 8px}
+.ghost .gb{display:flex;align-items:center;gap:6px}
+.ghost .gb .bar{flex:1;margin:3px 0}
+.ghost .gb .bar.g>div{background:var(--tx2)}
+.atk{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;margin:-2px 0 8px;padding:6px 10px;border:1px dashed var(--bd2);border-radius:8px}
+.box.fog .cell{filter:blur(5px)}
+.board.shake{animation:shake .25s linear infinite}
+@keyframes shake{0%,100%{transform:translate(0,0)}25%{transform:translate(-4px,2px)}50%{transform:translate(3px,-3px)}75%{transform:translate(-2px,-2px)}}
+.ink{position:absolute;pointer-events:none;border-radius:50%;background:radial-gradient(circle,#111 0 45%,rgba(17,17,17,.85) 55%,rgba(17,17,17,0) 72%);animation:inkfade 3.2s ease-in forwards;z-index:2}
+@keyframes inkfade{0%{opacity:0;transform:scale(.6)}10%{opacity:.92;transform:scale(1)}75%{opacity:.85}100%{opacity:0}}
 #fx{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
 .emo{position:absolute;bottom:22%;text-align:center;opacity:0;animation:emo 3s ease-out forwards}
 .emo img{display:block;width:96px;height:96px;margin:0 auto}
@@ -214,13 +232,25 @@ const S = {
   roomData: null, games: {}, gameId: undefined,
   sol: null, solStr: '', solFor: null,
   sel: null, sticky: null, spect: null, choice: null, autoJoin: null,
-  tab: 'this', viewGameId: null, emoAt: 0, pendingErase: new Set(), setup: null, ending: {}, offset: 0, rp: null
+  tab: 'this', viewGameId: null, emoAt: 0, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), setup: null, ending: {}, offset: 0, rp: null
 };
 const now = () => Date.now() + S.offset;
 const curGame = () => S.gameId ? S.games[S.gameId] : null;
 const me = () => curGame()?.players?.[S.pid];
 const online = pid => !!S.roomData?.presence?.[pid]?.online;
 const claimValid = () => { const c = S.roomData?.claim; return c && c.at > now() - 60000 ? c : null; };
+const GRACE = 5 * 60000, IDLE_WARN = 4 * 60000, IDLE_GIVEUP = 5 * 60000, MAX_PLAYERS = 10;
+const CROWN = '1f451';
+const monthKey = () => { const d = new Date(now() + 9 * 3600000); return d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0'); };
+const lastSeen = pid => S.roomData?.presence?.[pid]?.lastSeen || 0;
+const ATK = { fog: '🌫️ 안개', shake: '🫨 흔들기', pad: '🔀 패드 섞기', ink: '🖌️ 먹물' };
+const givensOf = g => g.puzzle.replace(/\./g, '').length;
+function progressOf(g, v) {
+  if (!v?.board) return 0;
+  let n = 0;
+  for (let k = 0; k < 81; k++) if (g.puzzle[k] === '.' && v.board[k] !== '.' && (g.settings.reveal === 'hidden' || v.board[k] === S.solStr[k])) n++;
+  return n;
+}
 const roomLink = () => location.origin + location.pathname + '?room=' + S.room;
 
 // ---------- auth & identity ----------
@@ -310,15 +340,54 @@ async function linkGoogle() {
 }
 
 function renderHome() {
-  $app.innerHTML = `<h1>스도쿠 대전</h1>
-    <div class="card"><p>안녕하세요, <b>${esc(S.name)}</b>님</p>
-    <button class="pri" id="mk" style="width:100%">방 만들기</button>
-    <p class="muted">방을 만들고 링크를 친구에게 보내세요.</p></div>`;
-  document.getElementById('mk').onclick = async () => {
-    const code = roomCode();
-    try { await set(ref(db, `rooms/${code}/createdAt`), serverTimestamp()); location.href = '?room=' + code; }
-    catch (e) { toast('방 만들기 실패'); }
+  onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
+  const H = { rooms: {}, stats: {}, soloOpen: false, ghost: false, recs: {} };
+  const draw = () => {
+    const live = Object.entries(H.rooms).filter(([, r]) => r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000)
+      .sort((a, b) => b[1].online - a[1].online);
+    const roomsHTML = live.length ? live.map(([code, r]) => `<div class="rm" data-room="${esc(code)}">
+        <div><b>${esc(code)}</b> <span class="muted">${esc(r.names || '')}</span><br>
+        <span class="muted">${r.status === 'playing' ? `게임 중 · ${LEVEL[r.difficulty] || ''} · ${fmt((now() - (r.startAt || now())) / 1000)} 경과` : '대기 중'}</span></div>
+        <span class="muted">${r.online}명</span></div>`).join('') : '<p class="muted">지금 진행 중인 방이 없습니다.</p>';
+    const st = Object.entries(H.stats).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 20);
+    const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
+      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
+      : '<p class="muted">이번 달 기록이 아직 없습니다.</p>';
+    const mk = monthKey();
+    $app.innerHTML = `<h1>스도쿠 대전</h1>
+      <div class="card"><p style="margin-top:0">안녕하세요, <b>${esc(S.name)}</b>님</p>
+        <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
+        ${H.soloOpen ? `<label>방식</label><div class="chips"><span class="chip ${H.ghost ? '' : 'on'}" data-h="ghost" data-v="0">그냥 하기</span><span class="chip ${H.ghost ? 'on' : ''}" data-h="ghost" data-v="1">👻 고스트와 대결</span></div>
+          <label>난이도 (누르면 시작)</label><div class="chips">${Object.keys(LEVEL).map(k => `<span class="chip" data-h="solostart" data-v="${k}">${LEVEL[k]}${H.ghost && H.recs[k] ? ' ' + fmt(H.recs[k].totalSec) : ''}</span>`).join('')}</div>
+          ${H.ghost ? '<p class="muted">난이도별 1위 기록과 같은 퍼즐로 대결합니다. 시간은 1위 기록입니다.</p>' : ''}` : ''}
+      </div>
+      <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
+      <div class="card"><div class="muted" style="margin-bottom:4px">${mk.slice(0, 4)}년 ${+mk.slice(4)}월 순위</div>${statsHTML}</div>`;
   };
+  $app.onclick = async e => {
+    const rm = e.target.closest('[data-room]'); if (rm) { location.href = '?room=' + rm.dataset.room; return; }
+    const el = e.target.closest('[data-h]'); if (!el) return;
+    const a = el.dataset.h;
+    if (a === 'solo') { H.soloOpen = !H.soloOpen; draw(); }
+    else if (a === 'ghost') { H.ghost = el.dataset.v === '1'; draw(); }
+    else if (a === 'make' || a === 'solostart') {
+      const code = roomCode();
+      try {
+        await set(ref(db, `rooms/${code}/createdAt`), serverTimestamp());
+        if (a === 'solostart') {
+          if (H.ghost && !H.recs[el.dataset.v]) toast('이 난이도는 아직 기록이 없어 그냥 시작합니다');
+          await set(ref(db, `rooms/${code}/solo`), S.pid);
+          location.href = `?room=${code}&start=${el.dataset.v}${H.ghost && H.recs[el.dataset.v] ? '&ghost=1' : ''}`;
+        }
+        else location.href = '?room=' + code;
+      } catch (err) { toast('방 만들기 실패: ' + (err.code || err.message)); }
+    }
+  };
+  onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); });
+  onValue(ref(db, `stats/${monthKey()}`), s => { H.stats = s.val() || {}; draw(); });
+  onValue(ref(db, 'records'), s => { H.recs = s.val() || {}; draw(); });
+  setInterval(draw, 30000);
+  draw();
 }
 
 // ---------- room ----------
@@ -326,6 +395,11 @@ async function enterRoom() {
   try {
     const c = await get(ref(db, `rooms/${S.room}/createdAt`));
     if (!c.exists()) await set(ref(db, `rooms/${S.room}/createdAt`), serverTimestamp());
+    S.solo = (await get(ref(db, `rooms/${S.room}/solo`))).val() || null;
+    if (S.solo && S.solo !== S.pid) {
+      $app.innerHTML = `<h1>스도쿠 대전</h1><div class="card"><p><b>혼자 하기 방입니다.</b></p><p class="muted">다른 사람은 들어갈 수 없습니다.</p><button class="pri" onclick="location.href=location.pathname">첫 화면으로</button></div>`;
+      return;
+    }
     let owner = (await get(ref(db, `names/${S.room}/${S.name}`))).val();
     while (owner && owner !== S.pid) {
       const nn = (prompt(`이 방에 "${S.name}" 닉네임이 이미 있습니다. 다른 닉네임을 입력하세요.`) || '').trim();
@@ -345,8 +419,23 @@ async function enterRoom() {
   });
   onValue(ref(db, `rooms/${S.room}`), s => { S.roomData = s.val() || {}; onData(); });
   onValue(ref(db, `games/${S.room}`), s => { S.games = s.val() || {}; onData(); });
+  onChildAdded(query(ref(db, `attacks/${S.room}`), orderByChild('at'), startAt(Date.now() + S.offset - 3000)), s => receiveAttack(s.val()));
   onChildAdded(query(ref(db, `emotes/${S.room}`), orderByChild('at'), startAt(Date.now() + S.offset - 3000)), s => showEmote(s.val()));
   setInterval(tick, 250);
+  const st = params.get('start');
+  if (S.solo && st && LEVEL[st]) {
+    history.replaceState(null, '', '?room=' + S.room);
+    const g0 = await get(ref(db, `games/${S.room}`));
+    if (!g0.exists()) {
+      S.setup = { difficulty: st, reveal: 'instant', timePenalty: true, inputLock: false };
+      let opts = {};
+      if (params.get('ghost')) {
+        const rec = (await get(ref(db, `records/${st}`))).val();
+        if (rec) opts = { puzzle: rec.puzzle, ghost: { room: rec.room, gid: rec.gid, pid: rec.pid, name: rec.name, totalSec: rec.totalSec, pureSec: rec.pureSec || rec.totalSec } };
+      }
+      await claimNew(true); startGame(opts);
+    }
+  }
 }
 
 function onData() {
@@ -354,17 +443,19 @@ function onData() {
   const gid = S.roomData.currentGameId || null;
   if (gid !== S.gameId) {
     const initial = S.gameId === undefined;
-    S.gameId = gid; S.pendingErase.clear(); S.sel = null; S.sticky = null; S.spect = null; S.choice = null; S.viewGameId = null;
+    S.gameId = gid; S.pendingErase.clear(); S.token = null; S.fxs = {}; S.rankSig = ''; S.rankAt = 0; S.ghost = null; S.sel = null; S.sticky = null; S.spect = null; S.choice = null; S.viewGameId = null;
     if (gid && !initial) S.autoJoin = gid;
   }
   const g = curGame();
   if (g && S.solFor !== S.gameId) { S.solStr = SD.solveStr(g.puzzle); S.sol = SD.fromStr(S.solStr); S.solFor = S.gameId; }
   if (g && S.autoJoin === S.gameId) {
     S.autoJoin = null;
-    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt) joinGame(S.gameId, g.startAt);
+    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt && Object.keys(g.players || {}).length < MAX_PLAYERS) joinGame(S.gameId, g.startAt);
   }
   if (g && g.status === 'playing') checkEnd(S.gameId, g);
   scheduleWrongErase();
+  if (g?.ghost && (!S.ghost || S.ghost.gid !== S.gameId)) loadGhost(S.gameId, g);
+  updateIndex();
   render();
 }
 
@@ -372,8 +463,58 @@ async function joinGame(gid, joinAt) {
   const g = S.games[gid];
   await set(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), {
     name: S.name, board: g.puzzle, filled: g.puzzle.replace(/\./g, '').length,
-    mistakes: 0, penaltySec: 0, lockUntil: 0, state: 'playing', joinAt
+    mistakes: 0, penaltySec: 0, lockUntil: 0, state: 'playing', joinAt, lastAt: joinAt
   });
+}
+
+function updateIndex(force) {
+  if (S.solo || !S.roomData) return;
+  const on = Object.values(S.roomData.presence || {}).filter(v => v.online);
+  const g = curGame(), playing = g && g.status === 'playing';
+  const v = { online: on.length, names: on.map(x => x.name).slice(0, 5).join(', '), status: playing ? 'playing' : 'waiting',
+    difficulty: playing ? g.settings.difficulty : '', startAt: playing ? g.startAt : 0 };
+  const sig = JSON.stringify(v);
+  if (!force && sig === S.idxSig && Date.now() - S.idxAt < 60000) return;
+  S.idxSig = sig; S.idxAt = Date.now();
+  set(ref(db, `roomIndex/${S.room}`), Object.assign(v, { updatedAt: serverTimestamp() })).catch(() => {});
+}
+
+// ---------- idle / disconnect ----------
+function lastPlayer(g) {
+  const ps = Object.entries(g.players || {});
+  if (ps.length < 2) return null;
+  const playing = ps.filter(([, v]) => v.state === 'playing');
+  if (playing.length !== 1) return null;
+  const [pid, v] = playing[0];
+  const othersEnd = Math.max(...ps.filter(([q]) => q !== pid).map(([q, o]) => o.endAt || lastSeen(q) || 0));
+  const base = Math.max(v.lastAt || v.joinAt || g.startAt, othersEnd, g.startAt);
+  return { pid, v, idle: now() - base };
+}
+function stillActive(g, pid, v) {
+  if (v.state !== 'playing') return false;
+  const lp = lastPlayer(g);
+  if (lp && lp.pid === pid && lp.idle >= IDLE_GIVEUP + 15000) return false;
+  if (online(pid)) return true;
+  return now() - lastSeen(pid) < GRACE;
+}
+function maintain() {
+  const g = curGame();
+  if (!g || g.status !== 'playing') return;
+  rankAlert(g);
+  for (const k of Object.keys(S.fxs)) if (S.fxs[k].until <= Date.now()) { delete S.fxs[k]; render(); }
+  const p = me(), lp = lastPlayer(g), box = document.getElementById('idle');
+  if (lp && lp.pid === S.pid && p?.state === 'playing') {
+    if (lp.idle >= IDLE_GIVEUP) { giveUp(true); return; }
+    if (lp.idle >= IDLE_WARN) {
+      if (box) { box.style.display = 'block'; box.textContent = `입력이 없으면 ${fmt((IDLE_GIVEUP - lp.idle) / 1000 + 0.999)} 후 자동으로 포기됩니다`; }
+      if (!S.idleWarned) { S.idleWarned = true; navigator.vibrate?.([200, 100, 200]); }
+    } else { if (box) box.style.display = 'none'; S.idleWarned = false; }
+  } else if (box) box.style.display = 'none';
+  checkEnd(S.gameId, g);
+}
+function giveUp(auto) {
+  update(ref(db, `games/${S.room}/${S.gameId}/players/${S.pid}`), { state: 'gaveup', endAt: serverTimestamp() });
+  if (auto) toast('입력이 없어 자동으로 포기 처리됐습니다');
 }
 
 // ---------- wrong entries auto-erase (instant mode) ----------
@@ -423,11 +564,85 @@ function sendEmote(e) {
   tick();
 }
 
+// ---------- interference ----------
+function aheadOf(g) {
+  const mine = progressOf(g, me());
+  return Object.entries(g.players || {}).filter(([pid, v]) => pid !== S.pid && v.state === 'playing' && progressOf(g, v) > mine).map(([pid]) => pid);
+}
+function sendAttack() {
+  const g = curGame(); if (!g || !S.token) return;
+  const targets = aheadOf(g);
+  if (!targets.length) return toast('앞선 사람이 없습니다. 추월당하면 쓸 수 있습니다');
+  const type = S.token; S.token = null;
+  push(ref(db, `attacks/${S.room}`), { gid: S.gameId, from: S.pid, name: S.name, type, targets: Object.fromEntries(targets.map(t => [t, true])), at: serverTimestamp() })
+    .then(() => toast(`${targets.length}명에게 ${ATK[type]}를 보냈습니다`)).catch(e => { S.token = type; toast('전송 실패: ' + (e.code || e.message)); });
+  render();
+}
+function receiveAttack(a) {
+  const p = me();
+  if (!a || a.gid !== S.gameId || !a.targets?.[S.pid] || !p || p.state !== 'playing' || now() - (a.at || 0) > 5000) return;
+  if (Date.now() - S.lastHit < 20000) return;
+  S.lastHit = Date.now();
+  const until = Date.now() + (a.type === 'pad' ? 4000 : 3000);
+  if (a.type === 'fog') S.fxs.fog = { until, box: (Math.random() * 9) | 0 };
+  else if (a.type === 'shake') S.fxs.shake = { until };
+  else if (a.type === 'pad') { const o = [1, 2, 3, 4, 5, 6, 7, 8, 9]; for (let i = 8; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [o[i], o[j]] = [o[j], o[i]]; } S.fxs.pad = { until, order: o }; }
+  else if (a.type === 'ink') {
+    const pa = document.querySelector('.playarea .board');
+    if (pa) {
+      const w = pa.clientWidth, d = w * (0.45 + Math.random() * 0.2), el = document.createElement('div');
+      el.className = 'ink'; el.style.width = el.style.height = d + 'px';
+      el.style.left = (Math.random() * (w - d)) + 'px'; el.style.top = (Math.random() * (w - d)) + 'px';
+      pa.parentElement.appendChild(el); setTimeout(() => el.remove(), 3300);
+    }
+  }
+  toast(`${a.name}님이 ${ATK[a.type] || '방해'}를 보냈습니다!`);
+  render();
+}
+function fxActive(k) { const f = S.fxs[k]; return f && f.until > Date.now() ? f : null; }
+
+// ---------- ghost ----------
+async function loadGhost(gid, g) {
+  S.ghost = { gid, loading: true, moves: [] };
+  try {
+    const gh = g.ghost, raw = (await get(ref(db, `moves/${gh.room}/${gh.gid}/${gh.pid}`))).val() || {};
+    S.ghost = { gid, moves: Object.keys(raw).sort().map(k => raw[k]) };
+  } catch (e) { S.ghost = { gid, moves: [] }; }
+}
+function ghostProgress(g, t) {
+  const b = g.puzzle.split('');
+  for (const m of S.ghost?.moves || []) { if (m.t > t) break; b[m.c] = m.v ? String(m.v) : '.'; }
+  let n = 0; for (let k = 0; k < 81; k++) if (g.puzzle[k] === '.' && b[k] === S.solStr[k]) n++;
+  return n;
+}
+
+// ---------- mid-game rank alert ----------
+function rankAlert(g) {
+  if (!g.settings.rankAlert || g.status !== 'playing') return;
+  const ps = Object.entries(g.players || {}).filter(([, v]) => v.state !== 'gaveup');
+  if (ps.length < 2) return;
+  const empties = 81 - givensOf(g);
+  const armed = ps.some(([, v]) => v.state === 'done' || progressOf(g, v) >= empties / 2);
+  if (!armed) return;
+  const hidden = g.settings.reveal === 'hidden';
+  const fin = ps.filter(([, v]) => v.state === 'done').sort((a, b) => ((a[1].endAt || 0) + (hidden ? 0 : (a[1].penaltySec || 0) * 1000)) - ((b[1].endAt || 0) + (hidden ? 0 : (b[1].penaltySec || 0) * 1000)));
+  const play = ps.filter(([, v]) => v.state === 'playing').sort((a, b) => progressOf(g, b[1]) - progressOf(g, a[1]));
+  const top = [...fin, ...play].slice(0, 3);
+  const sig = top.map(([pid]) => pid).join(',');
+  if (sig === S.rankSig || Date.now() - S.rankAt < 15000) return;
+  S.rankSig = sig; S.rankAt = Date.now();
+  if ($fx.children.length >= 5) return;
+  const el = document.createElement('div');
+  el.className = 'emo rank'; el.style.left = '30%';
+  el.innerHTML = top.map(([, v], i) => `<b>${i + 1} ${esc(v.name)}</b>`).join('') + '<span>중간 순위</span>';
+  $fx.appendChild(el); setTimeout(() => el.remove(), 3100);
+}
+
 // ---------- end of game ----------
 async function checkEnd(gid, g) {
   const ps = g.players || {}, ids = Object.keys(ps);
   if (!ids.length || S.ending[gid]) return;
-  if (ids.some(p => ps[p].state === 'playing' && online(p))) return;
+  if (ids.some(p => stillActive(g, p, ps[p]))) return;
   S.ending[gid] = true;
   try {
     const res = await runTransaction(ref(db, `games/${S.room}/${gid}/status`), cur => cur === 'playing' ? 'finished' : undefined);
@@ -442,18 +657,27 @@ async function finalize(gid) {
     if (v.state === 'playing') {
       upd[`games/${S.room}/${gid}/players/${p}/state`] = 'gaveup';
       v.state = 'gaveup';
-      v.endAt = S.roomData?.presence?.[p]?.lastSeen || now();
+      v.endAt = online(p) ? (v.lastAt || now()) : (lastSeen(p) || v.lastAt || now());
     }
   }
   if (Object.keys(upd).length) await update(ref(db), upd);
   const results = computeResults(g, ps);
   await set(ref(db, `games/${S.room}/${gid}/results`), results);
   for (const [p, r] of Object.entries(results)) {
-    await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), cur => {
-      cur = cur || { points: 0, wins: 0, played: 0 };
-      cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
-      return cur;
-    });
+    if (r.state !== 'done' || !(r.totalSec > 0)) continue;
+    await runTransaction(ref(db, `records/${g.settings.difficulty}`), cur =>
+      (!cur || r.totalSec < cur.totalSec) ? { name: r.name, pid: p, room: S.room, gid, totalSec: r.totalSec, pureSec: r.pureSec, puzzle: g.puzzle } : undefined).catch(() => {});
+  }
+  if (S.solo) return;
+  const add = r => cur => {
+    cur = cur || { points: 0, wins: 0, played: 0 };
+    cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
+    return cur;
+  };
+  const mk = monthKey();
+  for (const [p, r] of Object.entries(results)) {
+    await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r));
+    await runTransaction(ref(db, `stats/${mk}/${p}`), add(r)).catch(() => {});
   }
 }
 
@@ -482,7 +706,7 @@ async function place(i, n) {
   const b = p.board.split(''), v = b[i] === String(n) ? 0 : n;
   b[i] = v ? String(v) : '.';
   const bs = b.join(''), filled = b.filter(c => c !== '.').length, instant = g.settings.reveal === 'instant';
-  const upd = { board: bs, filled };
+  const upd = { board: bs, filled, lastAt: serverTimestamp() };
   if (instant && v && v !== S.sol[i]) {
     const m = (p.mistakes || 0) + 1; upd.mistakes = m;
     if (g.settings.timePenalty) upd.penaltySec = (p.penaltySec || 0) + 30 * m;
@@ -496,6 +720,12 @@ async function place(i, n) {
     upd.mistakes = w; upd.penaltySec = g.settings.timePenalty ? 15 * w * (w + 1) : 0;
   }
   if (done) { upd.state = 'done'; upd.endAt = serverTimestamp(); S.sel = null; S.sticky = null; }
+  if (g.settings.attack && instant && v && v === S.sol[i] && !done) {
+    const r = SD.ROW(i), c = SD.COL(i), bx = SD.BOX(i);
+    const full = f => { for (let k = 0; k < 81; k++) if (f(k) && bs[k] !== S.solStr[k]) return false; return true; };
+    const n = [full(k => SD.ROW(k) === r), full(k => SD.COL(k) === c), full(k => SD.BOX(k) === bx)].filter(Boolean).length;
+    if (n) { const types = Object.keys(ATK); S.token = types[(Math.random() * types.length) | 0]; toast(`방해권 획득: ${ATK[S.token]}`); }
+  }
   push(ref(db, `moves/${S.room}/${gid}/${S.pid}`), { t: r1((now() - g.startAt) / 1000), c: i, v });
   update(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), upd).catch(e => toast('저장 실패'));
 }
@@ -513,28 +743,32 @@ function tapNum(n) {
   render();
 }
 
-async function claimNew() {
+async function claimNew(keepSetup) {
   try {
     const r = await runTransaction(ref(db, `rooms/${S.room}/claim`), cur =>
       (!cur || cur.at < now() - 60000 || cur.pid === S.pid) ? { pid: S.pid, name: S.name, at: now() - 2000 } : undefined);
     if (!r.committed) return toast('다른 사람이 준비 중입니다');
+    if (keepSetup) return;
     const last = Object.values(S.games).sort((a, b) => (b.startAt || 0) - (a.startAt || 0))[0];
     S.setup = Object.assign({ difficulty: 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {});
     render();
   } catch (e) { toast('실패: ' + e.message); }
 }
 
-async function startGame() {
+async function startGame(opts = {}) {
   const st = Object.assign({}, S.setup);
-  if (st.reveal === 'hidden') st.inputLock = false;
+  if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
+  if (S.solo) { st.attack = false; st.rankAlert = false; }
   const btn = document.getElementById('startBtn'); if (btn) { btn.disabled = true; btn.textContent = '퍼즐 만드는 중…'; }
   await new Promise(r => setTimeout(r, 30));
   try {
-    const { puzzle } = SD.generate(st.difficulty);
+    const puzzle = opts.puzzle || SD.generate(st.difficulty).puzzle;
     const gid = push(ref(db, `games/${S.room}`)).key;
     const startAt = Math.round(now()) + 4000;
-    await set(ref(db, `games/${S.room}/${gid}`), { host: S.pid, settings: st, puzzle, startAt, status: 'playing' });
-    S.games[gid] = { host: S.pid, settings: st, puzzle, startAt, status: 'playing' };
+    const gdata = { host: S.pid, settings: st, puzzle, startAt, status: 'playing' };
+    if (opts.ghost) gdata.ghost = opts.ghost;
+    await set(ref(db, `games/${S.room}/${gid}`), gdata);
+    S.games[gid] = gdata;
     await joinGame(gid, startAt);
     await set(ref(db, `rooms/${S.room}/currentGameId`), gid);
     await remove(ref(db, `rooms/${S.room}/claim`));
@@ -544,10 +778,10 @@ async function startGame() {
 
 // ---------- rendering ----------
 function boardHTML(bs, puzzle, o = {}) {
-  const sel = o.sel ?? null, hi = o.hi || null;
-  let h = '<div class="board">';
+  const sel = o.sel ?? null, hi = o.hi || null, fog = o.fx ? fxActive('fog') : null;
+  let h = `<div class="board ${o.fx && fxActive('shake') ? 'shake' : ''}">`;
   for (let b = 0; b < 9; b++) {
-    h += '<div class="box">';
+    h += `<div class="box ${fog && fog.box === b ? 'fog' : ''}">`;
     for (let k = 0; k < 9; k++) {
       const r = ((b / 3) | 0) * 3 + ((k / 3) | 0), c = (b % 3) * 3 + k % 3, i = r * 9 + c;
       const ch = bs[i], given = puzzle[i] !== '.', cl = ['cell', given ? 'g' : 'u'];
@@ -562,23 +796,36 @@ function boardHTML(bs, puzzle, o = {}) {
   return h + '</div>';
 }
 
+function leaderOf(g) {
+  if (g.status === 'finished') return Object.entries(g.results || {}).find(([, r]) => r.rank === 1)?.[0] || null;
+  if (g.settings.reveal === 'hidden') return null;
+  const done = Object.entries(g.players || {}).filter(([, v]) => v.state === 'done');
+  done.sort((a, b) => ((a[1].endAt || 0) + (a[1].penaltySec || 0) * 1000) - ((b[1].endAt || 0) + (b[1].penaltySec || 0) * 1000));
+  return done[0]?.[0] || null;
+}
+function crownHTML(isFirst) {
+  return isFirst ? `<img class="crown1" src="${emoUrl(CROWN)}" alt="1등">` : '<span class="crown">👑</span>';
+}
 function playersHTML(g) {
-  const ps = g.players || {}, hidden = g.settings.reveal === 'hidden', playing = g.status === 'playing';
-  const rows = Object.entries(ps).sort((a, b) => (b[1].filled || 0) - (a[1].filled || 0)).map(([pid, v]) => {
+  const ps = g.players || {}, hidden = g.settings.reveal === 'hidden', playing = g.status === 'playing', lead = leaderOf(g);
+  const order = { done: 0, playing: 1, gaveup: 2 };
+  const rows = Object.entries(ps).sort((a, b) => (order[a[1].state] - order[b[1].state]) || (b[1].filled || 0) - (a[1].filled || 0)).map(([pid, v]) => {
     let st;
     if (v.state === 'done') st = '완료 ' + fmt(((v.endAt || 0) - g.startAt) / 1000 + (hidden && playing ? 0 : (v.penaltySec || 0)));
     else if (v.state === 'gaveup') st = '포기';
     else st = `${v.filled || 0}/81`;
     if (!(hidden && playing) && v.state !== 'gaveup') st += ` · ✕${v.mistakes || 0}`;
-    return `<div class="p"><span class="${pid === S.pid ? 'me' : ''}"><span class="dot ${online(pid) ? 'on' : ''}"></span>${esc(v.name)}${pid === S.pid ? ' (나)' : ''}</span><span>${st}</span></div>`;
+    const cls = v.state === 'done' ? 'st-done' : v.state === 'gaveup' ? 'st-gave' : 'st-play';
+    const off = v.state === 'playing' && playing && !online(pid) ? `<span class="grace" data-ls="${lastSeen(pid)}"></span>` : '';
+    return `<div class="p"><span class="${pid === S.pid ? 'me' : ''}"><span class="dot ${online(pid) ? 'on' : ''}"></span><span class="${cls}">${esc(v.name)}</span>${v.state === 'done' ? crownHTML(pid === lead) : ''}${pid === S.pid ? ' (나)' : ''}${off}</span><span>${st}</span></div>`;
   }).join('');
   return `<div class="card plist"><div class="muted" style="margin-bottom:4px">참여자</div>${rows}</div>`;
 }
 
 function header() {
   const linked = auth.currentUser?.providerData?.some(p => p.providerId === 'google.com');
-  return `<div class="top"><div><b>방 ${esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
-    <div><button class="sm" data-act="copy">링크 복사</button>${linked ? '' : ' <button class="sm" data-act="google">구글 연결</button>'}</div></div>`;
+  return `<div class="top"><div><a href="${location.pathname}" style="color:inherit;text-decoration:none">◀</a> <b>${S.solo ? '혼자 하기' : '방 ' + esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
+    <div>${S.solo ? '' : '<button class="sm" data-act="copy">링크 복사</button>'}${linked ? '' : ' <button class="sm" data-act="google">구글 연결</button>'}</div></div>`;
 }
 
 function viewPlay(g, p) {
@@ -587,11 +834,20 @@ function viewPlay(g, p) {
   const cnt = Array(10).fill(0);
   for (let k = 0; k < 81; k++) { const ch = p.board[k]; if (ch !== '.' && (!instant || ch === S.solStr[k])) cnt[+ch]++; }
   let pad = '';
-  for (let n = 1; n <= 9; n++) pad += `<button data-act="num" data-n="${n}" class="${S.sticky === n ? 'on' : ''} ${cnt[n] >= 9 ? 'used' : ''}">${n}</button>`;
+  const order = fxActive('pad')?.order || [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  for (const n of order) pad += `<button data-act="num" data-n="${n}" class="${S.sticky === n ? 'on' : ''} ${cnt[n] >= 9 ? 'used' : ''}">${n}</button>`;
+  let extra = '';
+  if (g.ghost) extra += `<div class="ghost"><div class="gb"><span style="width:64px">👻 ${esc(g.ghost.name)}</span><div class="bar g"><div id="ghBar" style="width:0%"></div></div><span id="ghN" style="width:44px;text-align:right"></span></div>
+    <div class="gb"><span style="width:64px">나</span><div class="bar"><div id="meBar" style="width:0%"></div></div><span id="meN" style="width:44px;text-align:right"></span></div></div>`;
+  if (g.settings.attack) {
+    const ahead = S.token ? aheadOf(g).length : 0;
+    extra += `<div class="atk"><span>방해권: ${S.token ? ATK[S.token] : '없음 (줄·묶음 완성 시 획득)'}</span>${S.token ? (ahead ? `<button class="sm pri" data-act="attack">${ahead}명에게 보내기</button>` : '<span class="muted">추월당하면 사용 가능</span>') : ''}</div>`;
+  }
   return `<div class="top"><div><span class="timer" id="timer">0:00</span><span class="pen" id="pen"></span></div>
       <div><span class="muted">${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span> <button class="sm danger" data-act="giveup">포기</button></div></div>
+    <div class="idle" id="idle"></div>${extra}
     <div class="playarea">
-    ${boardHTML(p.board, g.puzzle, { sel: S.sel, hi, sol: instant ? S.solStr : null, click: true })}
+    ${boardHTML(p.board, g.puzzle, { sel: S.sel, hi, sol: instant ? S.solStr : null, click: true, fx: true })}
     <div class="padwrap"><div class="pad">${pad}</div><div class="lock" id="lock" style="display:none"></div></div>
     <div class="cd" id="cd"><b id="cdN"></b><span>${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span></div></div>
     ${playersHTML(g)}`;
@@ -621,7 +877,8 @@ function viewChoice(g) {
   return `<div class="card"><p><b>진행 중인 게임이 있습니다</b></p>
     <p class="muted">${LEVEL[g.settings.difficulty]} · ${g.settings.reveal === 'instant' ? '즉시' : '숨김'} · 경과 <span id="elapsed"></span></p>
     <p class="muted">지금 참여해도 시간은 게임 시작 시각부터 잽니다.</p>
-    <div class="row" style="margin-top:10px"><button class="pri" data-act="joinnow" style="flex:1">지금 참여</button><button data-act="watch" style="flex:1">관전</button></div></div>
+    ${Object.keys(g.players || {}).length >= MAX_PLAYERS ? `<p class="muted">인원이 가득 찼습니다 (${MAX_PLAYERS}명). 관전만 가능합니다.</p><button class="pri" data-act="watch" style="width:100%">관전</button></div>` :
+    `<div class="row" style="margin-top:10px"><button class="pri" data-act="joinnow" style="flex:1">지금 참여</button><button data-act="watch" style="flex:1">관전</button></div></div>`}
     ${playersHTML(g)}`;
 }
 
@@ -633,6 +890,7 @@ function setupHTML() {
     <label>난이도</label><div class="chips">${Object.keys(LEVEL).map(k => ch('difficulty', k, LEVEL[k])).join('')}</div>
     <label>오답 표시</label><div class="chips">${ch('reveal', 'instant', '즉시 (빨간 칸)')}${ch('reveal', 'hidden', '숨김 (끝나고 공개)')}</div>
     <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한 20초')}</div>
+    ${S.solo ? '' : `<label>재미 옵션</label><div class="chips">${tg('rankAlert', '중간 순위 알림')}<span class="chip ${s.attack && !hidden ? 'on' : ''} ${hidden ? 'off' : ''}" data-act="tog" data-k="attack">방해 모드 (즉시만)</span></div>`}
     <div class="row" style="margin-top:14px"><button data-act="cancelsetup" style="flex:1">취소</button><button class="pri" id="startBtn" data-act="start" style="flex:2">시작</button></div></div>`;
 }
 
@@ -643,8 +901,9 @@ function viewResults() {
   if (claim && claim.pid === S.pid && S.setup) bottom = setupHTML();
   else if (claim && claim.pid !== S.pid) bottom = `<div class="card muted">${esc(claim.name)}님이 새 게임을 준비 중입니다…</div>`;
   else bottom = `<button class="pri" data-act="new" style="width:100%;padding:13px">새 게임</button>`;
-  if (!fins.length) return `<div class="card"><p><b>첫 게임을 시작하세요</b></p><p class="muted">링크를 복사해 친구에게 보내고, 모두 들어오면 새 게임을 누르세요.</p></div>
-    ${presenceHTML()}${politeHTML()}${bottom}`;
+  const extra = S.solo ? '' : presenceHTML() + politeHTML();
+  if (!fins.length) return `<div class="card"><p><b>첫 게임을 시작하세요</b></p><p class="muted">${S.solo ? '새 게임을 눌러 시작하세요.' : '링크를 복사해 친구에게 보내고, 모두 들어오면 새 게임을 누르세요.'}</p></div>
+    ${extra}${bottom}`;
   if (!S.viewGameId || !S.games[S.viewGameId]) S.viewGameId = fins[0][0];
   const vg = S.games[S.viewGameId];
   const sel = fins.length > 1 ? `<select data-act="pickgame">${fins.map(([id, g], i) => `<option value="${id}" ${id === S.viewGameId ? 'selected' : ''}>${fins.length - i}번째 게임 · ${LEVEL[g.settings.difficulty]}</option>`).join('')}</select>` : '';
@@ -654,8 +913,10 @@ function viewResults() {
     if (!res) table = '<p class="muted">집계 중…</p>';
     else {
       const rows = Object.entries(res).sort((a, b) => (a[1].rank || 99) - (b[1].rank || 99));
-      table = '<table>' + rows.map(([pid, r]) => `<tr class="click" data-act="replay" data-pid="${pid}">
-        <td>${r.rank || '-'}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td>
+      const gh = vg.ghost, myr = res[S.pid];
+      const ghLine = gh && myr ? `<p style="margin:0 0 8px">👻 ${esc(gh.name)} ${fmt(gh.totalSec)} · 나 ${myr.state === 'done' ? fmt(myr.totalSec) : '포기'}${myr.state === 'done' ? ` → <b>${myr.totalSec <= gh.totalSec ? fmt(gh.totalSec - myr.totalSec) + ' 빠름 🎉' : fmt(myr.totalSec - gh.totalSec) + ' 느림'}</b>` : ''}</p>` : '';
+      table = ghLine + '<table>' + rows.map(([pid, r]) => `<tr class="click" data-act="replay" data-pid="${pid}">
+        <td>${r.rank || '-'}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}${r.state === 'done' ? crownHTML(r.rank === 1) : ''}</td>
         <td class="r">${r.state === 'done' ? fmt(r.totalSec) + (r.penaltySec ? ` <span class="pen">(+${fmt(r.penaltySec)})</span>` : '') : '포기'}</td>
         <td class="r">${r.state === 'done' ? '✕' + r.mistakes : ''}</td><td class="r">${r.points ? '+' + r.points : ''}</td></tr>`).join('') + '</table><p class="muted">이름을 누르면 리플레이를 볼 수 있습니다.</p>';
     }
@@ -666,8 +927,8 @@ function viewResults() {
   }
   return `<div class="card"><div class="row" style="margin-bottom:8px"><div class="chips">
       <span class="chip ${S.tab === 'this' ? 'on' : ''}" data-act="tab" data-v="this">이번 판</span>
-      <span class="chip ${S.tab === 'total' ? 'on' : ''}" data-act="tab" data-v="total">누적</span></div>${S.tab === 'this' ? sel : ''}</div>
-    ${table}</div>${presenceHTML()}${politeHTML()}${bottom}`;
+      ${S.solo ? '' : `<span class="chip ${S.tab === 'total' ? 'on' : ''}" data-act="tab" data-v="total">누적</span>`}</div>${S.tab === 'this' ? sel : ''}</div>
+    ${table}</div>${extra}${bottom}`;
 }
 
 function politeHTML() {
@@ -697,6 +958,8 @@ function render() {
 function tick() {
   const eb = document.getElementById('emobar');
   if (eb) eb.classList.toggle('cool', Date.now() - S.emoAt < emoCool());
+  document.querySelectorAll('.grace').forEach(x => { const left = GRACE - (now() - +x.dataset.ls); x.textContent = left > 0 ? '연결 끊김 ' + fmt(left / 1000) : '연결 끊김'; });
+  if (Date.now() - S.lastMaint > 1000) { S.lastMaint = Date.now(); maintain(); if (Date.now() - S.idxAt > 60000) updateIndex(true); }
   const g = curGame(), p = me();
   if (!g) return;
   const el = document.getElementById('elapsed');
@@ -709,6 +972,14 @@ function tick() {
     if (left > 0) { cd.style.display = 'flex'; document.getElementById('cdN').textContent = Math.min(3, Math.ceil(left / 1000)); }
     else if (left > -700) { cd.style.display = 'flex'; document.getElementById('cdN').textContent = '시작!'; }
     else cd.style.display = 'none';
+  }
+  if (g.ghost && S.ghost) {
+    const el2 = (now() - g.startAt) / 1000, empt = 81 - givensOf(g);
+    const gp = ghostProgress(g, Math.max(0, el2)), mp = progressOf(g, p);
+    const set2 = (id, n) => { const e = document.getElementById(id); if (e) e.style.width = (n / empt * 100).toFixed(1) + '%'; };
+    set2('ghBar', gp); set2('meBar', mp);
+    const a1 = document.getElementById('ghN'); if (a1) a1.textContent = gp >= empt ? '완주' : gp + '/' + empt;
+    const a2 = document.getElementById('meN'); if (a2) a2.textContent = mp + '/' + empt;
   }
   const pen = document.getElementById('pen');
   if (pen) pen.textContent = g.settings.reveal === 'instant' && p.penaltySec ? '+' + fmt(p.penaltySec) : '';
@@ -726,7 +997,7 @@ $app.addEventListener('click', e => {
   const a = el.dataset.act;
   if (a === 'cell') tapCell(+el.dataset.i);
   else if (a === 'num') tapNum(+el.dataset.n);
-  else if (a === 'giveup') { if (confirm('포기할까요? 이번 판은 순위와 점수가 없습니다.')) update(ref(db, `games/${S.room}/${S.gameId}/players/${S.pid}`), { state: 'gaveup', endAt: serverTimestamp() }); }
+  else if (a === 'giveup') { if (confirm('포기할까요? 이번 판은 순위와 점수가 없습니다.')) giveUp(false); }
   else if (a === 'copy') { navigator.clipboard?.writeText(roomLink()).then(() => toast('링크를 복사했습니다'), () => prompt('링크를 복사하세요', roomLink())); }
   else if (a === 'google') linkGoogle();
   else if (a === 'spect') { S.spect = el.dataset.pid; render(); }
@@ -740,6 +1011,7 @@ $app.addEventListener('click', e => {
   else if (a === 'tab') { S.tab = el.dataset.v; render(); }
   else if (a === 'replay') openReplay(S.viewGameId, el.dataset.pid);
   else if (a === 'emo') sendEmote(el.dataset.e);
+  else if (a === 'attack') sendAttack();
 });
 document.addEventListener('click', e => {
   if (e.target.closest('[data-act], .board, .pad, #ov, input, select, button')) return;
