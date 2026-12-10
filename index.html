@@ -232,7 +232,7 @@ const S = {
   roomData: null, games: {}, gameId: undefined,
   sol: null, solStr: '', solFor: null,
   sel: null, sticky: null, spect: null, choice: null, autoJoin: null,
-  tab: 'this', viewGameId: null, emoAt: 0, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), setup: null, ending: {}, offset: 0, rp: null
+  tab: 'this', viewGameId: null, emoAt: 0, recs: {}, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), setup: null, ending: {}, offset: 0, rp: null
 };
 const now = () => Date.now() + S.offset;
 const curGame = () => S.gameId ? S.games[S.gameId] : null;
@@ -241,7 +241,9 @@ const online = pid => !!S.roomData?.presence?.[pid]?.online;
 const claimValid = () => { const c = S.roomData?.claim; return c && c.at > now() - 60000 ? c : null; };
 const GRACE = 5 * 60000, IDLE_WARN = 4 * 60000, IDLE_GIVEUP = 5 * 60000, MAX_PLAYERS = 10;
 const CROWN = '1f451';
-const monthKey = () => { const d = new Date(now() + 9 * 3600000); return d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0'); };
+const weekStart = () => { const d = new Date(now() + 9 * 3600000); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d; };
+const weekKey = () => { const d = weekStart(); return 'w' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
+const weekLabel = () => { const a = weekStart(), b = new Date(a.getTime() + 6 * 86400000); return `${a.getUTCMonth() + 1}/${a.getUTCDate()} ~ ${b.getUTCMonth() + 1}/${b.getUTCDate()}`; };
 const lastSeen = pid => S.roomData?.presence?.[pid]?.lastSeen || 0;
 const ATK = { fog: '🌫️ 안개', shake: '🫨 흔들기', pad: '🔀 패드 섞기', ink: '🖌️ 먹물' };
 const givensOf = g => g.puzzle.replace(/\./g, '').length;
@@ -320,12 +322,26 @@ async function renderIdentity() {
     S.pid = pid; S.name = (await get(ref(db, `players/${pid}/name`))).val(); boot();
   };
   document.getElementById('gGo').onclick = async () => {
+    if (inApp()) return alert('카카오톡 등 앱 안의 브라우저에서는 구글 로그인이 막혀 있습니다. "다른 브라우저로 열기"로 크롬이나 사파리에서 진행해 주세요.');
     try { await signInWithPopup(auth, new GoogleAuthProvider()); location.reload(); }
-    catch (e) { toast('구글 로그인 실패'); }
+    catch (e) { alert('구글 로그인 실패: ' + gErr(e)); }
   };
 }
 
+const G_ERR = {
+  'auth/unauthorized-domain': '이 사이트 주소가 Firebase 승인된 도메인에 없습니다',
+  'auth/operation-not-allowed': 'Firebase에서 Google 로그인이 꺼져 있습니다',
+  'auth/popup-blocked': '팝업이 차단됐습니다. 브라우저에서 팝업을 허용해 주세요',
+  'auth/popup-closed-by-user': '로그인 창이 닫혔습니다',
+  'auth/cancelled-popup-request': '로그인 창이 닫혔습니다',
+  'auth/network-request-failed': '네트워크 오류입니다',
+  'auth/web-storage-unsupported': '이 브라우저 설정에서는 로그인할 수 없습니다 (쿠키·저장소 차단)',
+  'auth/operation-not-supported-in-this-environment': '이 브라우저에서는 지원되지 않습니다. 크롬이나 사파리에서 열어 주세요'
+};
+const gErr = e => (G_ERR[e?.code] || '로그인 실패') + ` (${e?.code || e?.message || '알 수 없음'})`;
+const inApp = () => /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
 async function linkGoogle() {
+  if (inApp()) return alert('카카오톡 등 앱 안의 브라우저에서는 구글 로그인이 막혀 있습니다. 오른쪽 위 메뉴에서 "다른 브라우저로 열기"를 눌러 크롬이나 사파리에서 진행해 주세요.');
   try {
     await linkWithPopup(auth.currentUser, new GoogleAuthProvider());
     await set(ref(db, `players/${S.pid}/google`), true);
@@ -335,13 +351,13 @@ async function linkGoogle() {
       const cred = GoogleAuthProvider.credentialFromError(e);
       if (cred && confirm('이 구글 계정은 다른 기록에 연결돼 있습니다. 그 기록으로 전환할까요?')) { await signInWithCredential(auth, cred); location.reload(); }
     } else if (e.code === 'auth/provider-already-linked') toast('이미 연결돼 있습니다');
-    else toast('연결 실패: ' + e.code);
+    else alert('구글 연결 실패: ' + gErr(e));
   }
 }
 
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
-  const H = { rooms: {}, stats: {}, soloOpen: false, ghost: false, recs: {} };
+  const H = { rooms: {}, stats: {} };
   const draw = () => {
     const live = Object.entries(H.rooms).filter(([, r]) => r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000)
       .sort((a, b) => b[1].online - a[1].online);
@@ -352,40 +368,29 @@ function renderHome() {
     const st = Object.entries(H.stats).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 20);
     const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
       st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
-      : '<p class="muted">이번 달 기록이 아직 없습니다.</p>';
-    const mk = monthKey();
+      : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
     $app.innerHTML = `<h1>스도쿠 대전</h1>
       <div class="card"><p style="margin-top:0">안녕하세요, <b>${esc(S.name)}</b>님</p>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
-        ${H.soloOpen ? `<label>방식</label><div class="chips"><span class="chip ${H.ghost ? '' : 'on'}" data-h="ghost" data-v="0">그냥 하기</span><span class="chip ${H.ghost ? 'on' : ''}" data-h="ghost" data-v="1">👻 고스트와 대결</span></div>
-          <label>난이도 (누르면 시작)</label><div class="chips">${Object.keys(LEVEL).map(k => `<span class="chip" data-h="solostart" data-v="${k}">${LEVEL[k]}${H.ghost && H.recs[k] ? ' ' + fmt(H.recs[k].totalSec) : ''}</span>`).join('')}</div>
-          ${H.ghost ? '<p class="muted">난이도별 1위 기록과 같은 퍼즐로 대결합니다. 시간은 1위 기록입니다.</p>' : ''}` : ''}
       </div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
-      <div class="card"><div class="muted" style="margin-bottom:4px">${mk.slice(0, 4)}년 ${+mk.slice(4)}월 순위</div>${statsHTML}</div>`;
+      <div class="card"><div class="muted" style="margin-bottom:4px">이번 주 순위 (${weekLabel()}, 월요일 초기화)</div>${statsHTML}</div>`;
   };
   $app.onclick = async e => {
     const rm = e.target.closest('[data-room]'); if (rm) { location.href = '?room=' + rm.dataset.room; return; }
     const el = e.target.closest('[data-h]'); if (!el) return;
     const a = el.dataset.h;
-    if (a === 'solo') { H.soloOpen = !H.soloOpen; draw(); }
-    else if (a === 'ghost') { H.ghost = el.dataset.v === '1'; draw(); }
-    else if (a === 'make' || a === 'solostart') {
+    if (a === 'make' || a === 'solo') {
       const code = roomCode();
       try {
         await set(ref(db, `rooms/${code}/createdAt`), serverTimestamp());
-        if (a === 'solostart') {
-          if (H.ghost && !H.recs[el.dataset.v]) toast('이 난이도는 아직 기록이 없어 그냥 시작합니다');
-          await set(ref(db, `rooms/${code}/solo`), S.pid);
-          location.href = `?room=${code}&start=${el.dataset.v}${H.ghost && H.recs[el.dataset.v] ? '&ghost=1' : ''}`;
-        }
+        if (a === 'solo') { await set(ref(db, `rooms/${code}/solo`), S.pid); location.href = `?room=${code}&setup=1`; }
         else location.href = '?room=' + code;
       } catch (err) { toast('방 만들기 실패: ' + (err.code || err.message)); }
     }
   };
   onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); });
-  onValue(ref(db, `stats/${monthKey()}`), s => { H.stats = s.val() || {}; draw(); });
-  onValue(ref(db, 'records'), s => { H.recs = s.val() || {}; draw(); });
+  onValue(ref(db, `stats/${weekKey()}`), s => { H.stats = s.val() || {}; draw(); });
   setInterval(draw, 30000);
   draw();
 }
@@ -422,19 +427,11 @@ async function enterRoom() {
   onChildAdded(query(ref(db, `attacks/${S.room}`), orderByChild('at'), startAt(Date.now() + S.offset - 3000)), s => receiveAttack(s.val()));
   onChildAdded(query(ref(db, `emotes/${S.room}`), orderByChild('at'), startAt(Date.now() + S.offset - 3000)), s => showEmote(s.val()));
   setInterval(tick, 250);
-  const st = params.get('start');
-  if (S.solo && st && LEVEL[st]) {
+  if (S.solo) onValue(ref(db, 'records'), s => { S.recs = s.val() || {}; if (S.setup) render(); });
+  if (S.solo && params.get('setup')) {
     history.replaceState(null, '', '?room=' + S.room);
     const g0 = await get(ref(db, `games/${S.room}`));
-    if (!g0.exists()) {
-      S.setup = { difficulty: st, reveal: 'instant', timePenalty: true, inputLock: false };
-      let opts = {};
-      if (params.get('ghost')) {
-        const rec = (await get(ref(db, `records/${st}`))).val();
-        if (rec) opts = { puzzle: rec.puzzle, ghost: { room: rec.room, gid: rec.gid, pid: rec.pid, name: rec.name, totalSec: rec.totalSec, pureSec: rec.pureSec || rec.totalSec } };
-      }
-      await claimNew(true); startGame(opts);
-    }
+    if (!g0.exists()) claimNew();
   }
 }
 
@@ -674,7 +671,7 @@ async function finalize(gid) {
     cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
     return cur;
   };
-  const mk = monthKey();
+  const mk = weekKey();
   for (const [p, r] of Object.entries(results)) {
     await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r));
     await runTransaction(ref(db, `stats/${mk}/${p}`), add(r)).catch(() => {});
@@ -758,7 +755,11 @@ async function claimNew(keepSetup) {
 async function startGame(opts = {}) {
   const st = Object.assign({}, S.setup);
   if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
-  if (S.solo) { st.attack = false; st.rankAlert = false; }
+  if (S.solo) {
+    st.attack = false; st.rankAlert = false;
+    const rec = st.ghost ? S.recs[st.difficulty] : null;
+    if (rec && !opts.puzzle) opts = { puzzle: rec.puzzle, ghost: { room: rec.room, gid: rec.gid, pid: rec.pid, name: rec.name, totalSec: rec.totalSec, pureSec: rec.pureSec || rec.totalSec } };
+  } else st.ghost = false;
   const btn = document.getElementById('startBtn'); if (btn) { btn.disabled = true; btn.textContent = '퍼즐 만드는 중…'; }
   await new Promise(r => setTimeout(r, 30));
   try {
@@ -890,7 +891,8 @@ function setupHTML() {
     <label>난이도</label><div class="chips">${Object.keys(LEVEL).map(k => ch('difficulty', k, LEVEL[k])).join('')}</div>
     <label>오답 표시</label><div class="chips">${ch('reveal', 'instant', '즉시 (빨간 칸)')}${ch('reveal', 'hidden', '숨김 (끝나고 공개)')}</div>
     <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한 20초')}</div>
-    ${S.solo ? '' : `<label>재미 옵션</label><div class="chips">${tg('rankAlert', '중간 순위 알림')}<span class="chip ${s.attack && !hidden ? 'on' : ''} ${hidden ? 'off' : ''}" data-act="tog" data-k="attack">방해 모드 (즉시만)</span></div>`}
+    ${S.solo ? `<label>대결</label><div class="chips">${tg('ghost', '👻 고스트와 대결 (1위 기록)')}</div>
+      ${s.ghost ? `<p class="muted" style="margin:6px 0 0">${S.recs[s.difficulty] ? `${LEVEL[s.difficulty]} 1위: ${esc(S.recs[s.difficulty].name)} ${fmt(S.recs[s.difficulty].totalSec)} · 같은 퍼즐로 대결합니다` : '이 난이도는 아직 기록이 없어 그냥 진행됩니다'}</p>` : ''}` : `<label>재미 옵션</label><div class="chips">${tg('rankAlert', '중간 순위 알림')}<span class="chip ${s.attack && !hidden ? 'on' : ''} ${hidden ? 'off' : ''}" data-act="tog" data-k="attack">방해 모드 (즉시만)</span></div>`}
     <div class="row" style="margin-top:14px"><button data-act="cancelsetup" style="flex:1">취소</button><button class="pri" id="startBtn" data-act="start" style="flex:2">시작</button></div></div>`;
 }
 
