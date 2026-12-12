@@ -459,7 +459,7 @@ async function renameMe() {
 
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
-  const H = { rooms: {}, stats: {} };
+  const H = { rooms: {}, stats: {}, grp: {}, gf: 'all' };
   const draw = () => {
     const live = Object.entries(H.rooms).filter(([, r]) => !r.solo && r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000 && (isAdmin() || (r.group || 'F') === myGroup()))
       .sort((a, b) => b[1].online - a[1].online);
@@ -467,24 +467,28 @@ function renderHome() {
         <div><b>${esc(code)}</b>${isAdmin() ? ` <span class="gtag">${esc(r.group || 'F')}</span>` : ''} <span class="muted">${esc(r.names || '')}</span><br>
         <span class="muted">${r.status === 'playing' ? `게임 중 · ${LEVEL[r.difficulty] || ''} · ${fmt((now() - (r.startAt || now())) / 1000)} 경과` : '대기 중'}</span></div>
         <span class="muted">${r.online}명</span></div>`).join('') : '<p class="muted">지금 진행 중인 방이 없습니다.</p>';
-    const st = Object.entries(H.stats).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 20);
+    const gOf = pid => pid === S.pid ? myGroup() : (H.grp[pid] || 'F');
+    const want = isAdmin() ? H.gf : myGroup();
+    const st = Object.entries(H.stats).filter(([pid]) => want === 'all' || gOf(pid) === want).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 20);
     const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
-      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, weekStage(r), 28)} ${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
+      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, weekStage(r), 28)} ${esc(r.name)}${isAdmin() ? ` <span class="gtag">${gOf(pid)}</span>` : ''}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
       <div class="card"><div class="row" style="margin-bottom:12px"><span>안녕하세요, <b>${esc(S.name)}</b>님</span></div>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1${canMakeRoom() ? '' : ';opacity:.45'}">방 만들기</button></div>
-        ${canMakeRoom() ? '' : '<p class="muted" style="margin:8px 0 0">F 그룹은 방을 만들 수 없어요. 다른 사람의 방 링크로 참여하거나 혼자 하기를 이용해 주세요.</p>'}
+        ${canMakeRoom() ? '' : '<p class="muted" style="margin:8px 0 0">F 그룹은 방을 만들 수 없어요. 혼자 하기를 이용하거나, 관리자에게 그룹 변경을 요청해 주세요.</p>'}
         ${(gi => gi ? ''
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
       </div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
-      <div class="card"><div class="muted" style="margin-bottom:4px">이번 주 순위 (${weekLabel()}, 월요일 초기화)</div>${statsHTML}</div>`;
+      <div class="card"><div class="muted" style="margin-bottom:4px">이번 주 순위 (${weekLabel()}, 월요일 초기화)${isAdmin() ? '' : ` · ${myGroup()} 그룹`}</div>
+        ${isAdmin() ? `<div class="chips" style="margin:6px 0 8px">${['all', ...GROUPS].map(x => `<span class="chip ${H.gf === x ? 'on' : ''}" data-h="gf" data-v="${x}">${x === 'all' ? '전체' : x}</span>`).join('')}</div>` : ''}${statsHTML}</div>`;
   };
   $app.onclick = async e => {
     const rm = e.target.closest('[data-room]'); if (rm) { location.href = '?room=' + rm.dataset.room; return; }
     const el = e.target.closest('[data-h]'); if (!el) return;
     const a = el.dataset.h;
+    if (a === 'gf') { H.gf = el.dataset.v; draw(); return; }
     if (a === 'google') { S.onGoogle = draw; linkGoogle(); return; }
     if (a === 'rename') { await renameMe(); draw(); return; }
     if (a === 'make' || a === 'solo') {
@@ -501,7 +505,13 @@ function renderHome() {
   S.redraw = draw;
   onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); setTimeout(() => sweepStale(H.rooms), 3000); });
   setInterval(() => sweepStale(H.rooms), 10 * 60000);
-  onValue(ref(db, `stats/${weekKey()}`), s => { H.stats = s.val() || {}; draw(); });
+  onValue(ref(db, `stats/${weekKey()}`), async s => {
+    H.stats = s.val() || {}; draw();
+    const miss = Object.keys(H.stats).filter(p => !(p in H.grp));
+    if (!miss.length) return;
+    await Promise.all(miss.map(p => get(ref(db, `players/${p}/group`)).then(x => { H.grp[p] = GROUPS.includes(x.val()) ? x.val() : 'F'; }).catch(() => { H.grp[p] = 'F'; })));
+    draw();
+  });
   setInterval(draw, 30000);
   draw();
 }
@@ -595,6 +605,8 @@ async function enterRoom() {
     if (rd.closedAt) return goneNotice('종료된 방입니다', '모두 퇴장했거나 오랫동안 활동이 없어 정리된 방입니다.');
     if (isStale(rd)) { await closeRoom(S.room, rd); return goneNotice('종료된 방입니다', '6시간 넘게 활동이 없어 정리된 방입니다.'); }
     S.solo = rd.solo || null;
+    if (!S.solo && !isAdmin() && (rd.group || 'F') !== myGroup())
+      return goneNotice('참여할 수 없는 방입니다', `같은 그룹의 방에만 들어갈 수 있어요. (내 그룹: ${myGroup()})`);
     if (S.solo && S.solo !== S.pid) {
       $app.innerHTML = `<h1>스도쿠 대전</h1><div class="card"><p><b>혼자 하기 방입니다.</b></p><p class="muted">다른 사람은 들어갈 수 없습니다.</p><button class="pri" onclick="location.href=location.pathname">첫 화면으로</button></div>`;
       return;
