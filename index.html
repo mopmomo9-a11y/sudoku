@@ -97,6 +97,16 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .tsbar button{font-size:13px;padding:5px 10px}
 .tsbar.cool button{opacity:.3}
 #emobar.cool button{opacity:.3}
+.avbtn{width:38px;height:38px;padding:0;border-radius:50%;overflow:hidden;flex-shrink:0;border:2px solid var(--bd2);background:var(--card)}
+.avbtn img{width:100%;height:100%;display:block;object-fit:cover}
+.avbig{width:84px;height:84px;border-radius:50%;object-fit:cover;border:2px solid var(--bd2);background:var(--card);display:block;margin:4px auto 6px}
+.pfmenu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}
+.pfmenu button.on{background:var(--acbg);color:var(--ac);border-color:var(--ac)}
+.avgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.avgrid button{padding:4px;border-radius:12px;display:flex;justify-content:center}
+.avgrid button.on{background:var(--acbg);border-color:var(--ac);border-width:2px}
+.avgrid img{width:100%;max-width:52px;aspect-ratio:1;border-radius:50%;object-fit:cover}
+.recs td{font-size:13px;padding:7px 3px}
 </style>
 </head>
 <body>
@@ -107,7 +117,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, linkWithCredential } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getDatabase, ref, get, set, update, push, onValue, runTransaction, serverTimestamp, onDisconnect, remove, query, orderByChild, startAt, onChildAdded } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getDatabase, ref, get, set, update, push, onValue, runTransaction, serverTimestamp, onDisconnect, remove, query, orderByChild, startAt, onChildAdded, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBslZxzIy5xfzgQSjly_40jicyCjSveTnk",
@@ -264,6 +274,7 @@ onAuthStateChanged(auth, async u => {
   try {
     S.pid = (await get(ref(db, `users/${u.uid}`))).val();
     if (S.pid) S.name = (await get(ref(db, `players/${S.pid}/name`))).val();
+    if (S.pid) S.avatar = (await get(ref(db, `players/${S.pid}/avatar`))).val() || null;
   } catch (e) { S.pid = null; }
   boot();
 });
@@ -414,7 +425,7 @@ function renderHome() {
     const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
       st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
-    $app.innerHTML = `<h1>스도쿠 대전</h1>
+    $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
       <div class="card"><div class="row" style="margin-bottom:12px"><span>안녕하세요, <b>${esc(S.name)}</b>님</span><button class="sm" data-h="rename" style="white-space:nowrap;flex-shrink:0">닉네임 변경</button></div>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
         ${(gi => gi ? `<p class="muted" style="margin:12px 0 0">구글 계정 연결됨 ✓ ${esc(gi.email || '')}<br>다른 기기에서도 구글로 로그인하면 같은 기록으로 이어집니다.</p>`
@@ -438,6 +449,7 @@ function renderHome() {
       } catch (err) { toast('방 만들기 실패: ' + (err.code || err.message)); }
     }
   };
+  S.redraw = draw;
   onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); });
   onValue(ref(db, `stats/${weekKey()}`), s => { H.stats = s.val() || {}; draw(); });
   setInterval(draw, 30000);
@@ -875,8 +887,9 @@ function playersHTML(g) {
 
 function header() {
   const linked = !!googleInfo();
-  return `<div class="top"><div><a href="${location.pathname}" style="color:inherit;text-decoration:none">◀</a> <b>${S.solo ? '혼자 하기' : '방 ' + esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
-    <div>${S.solo ? '' : '<button class="sm" data-act="copy">링크 복사</button>'}${linked ? ' <span class="muted" style="font-size:12px">구글 ✓</span>' : ' <button class="sm" data-act="google">구글 연결</button>'}</div></div>`;
+  S.redraw = render;
+  return `<div class="top" style="gap:8px"><div style="flex:1;min-width:0"><a href="${location.pathname}" style="color:inherit;text-decoration:none">◀</a> <b>${S.solo ? '혼자 하기' : '방 ' + esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
+    <div style="white-space:nowrap">${S.solo ? '' : '<button class="sm" data-act="copy">링크 복사</button>'}${linked ? '' : ' <button class="sm" data-act="google">구글 연결</button>'}</div>${avBtn()}</div>`;
 }
 
 function viewPlay(g, p) {
@@ -1071,14 +1084,99 @@ document.addEventListener('click', e => {
 });
 $app.addEventListener('change', e => { if (e.target.dataset.act === 'pickgame') { S.viewGameId = e.target.value; render(); } });
 
+// ---------- profile ----------
+const AV_N = 30;
+const avURL = id => `avatars/${String(id).padStart(2, '0')}.svg`;
+const myAvatarSrc = () => S.avatar ? avURL(S.avatar) : (googleInfo()?.photoURL || avURL(1));
+const avBtn = () => googleInfo() ? `<button class="avbtn" data-me="1" aria-label="내 프로필"><img src="${esc(myAvatarSrc())}" alt="" referrerpolicy="no-referrer"></button>` : '';
+document.addEventListener('click', e => { if (e.target.closest('[data-me]')) openProfile(); });
+
+function openProfile(view = null) {
+  S.pf = { view };
+  $ov.style.display = 'block';
+  drawProfile();
+  if (view === 'recs') showRecent();
+}
+function drawProfile() {
+  const v = S.pf?.view, gi = googleInfo();
+  $ov.innerHTML = `<div class="in"><div class="top"><b>내 프로필</b><button class="sm" data-pf="close">닫기</button></div>
+    <img class="avbig" src="${esc(myAvatarSrc())}" alt="" referrerpolicy="no-referrer">
+    <div style="text-align:center"><b>${esc(S.name)}</b>${gi?.email ? `<div class="muted">${esc(gi.email)}</div>` : ''}</div>
+    <div class="pfmenu">
+      <button data-pf="avatar" class="${v === 'avatar' ? 'on' : ''}">이미지 변경</button>
+      <button data-pf="name">닉네임 변경</button>
+      <button data-pf="recs" class="${v === 'recs' ? 'on' : ''}">내 기록</button>
+    </div>
+    <div id="pfBody">${v === 'avatar' ? avatarGrid() : v === 'recs' ? '<p class="muted">불러오는 중…</p>' : ''}</div></div>`;
+}
+function avatarGrid() {
+  const gp = googleInfo()?.photoURL;
+  const cells = [];
+  if (gp) cells.push(`<button data-pf="pick" data-v="g" class="${!S.avatar ? 'on' : ''}" aria-label="구글 사진"><img src="${esc(gp)}" alt="" referrerpolicy="no-referrer"></button>`);
+  for (let i = 1; i <= AV_N; i++) {
+    const id = String(i).padStart(2, '0');
+    cells.push(`<button data-pf="pick" data-v="${id}" class="${S.avatar === id ? 'on' : ''}"><img src="${avURL(id)}" alt="" loading="lazy"></button>`);
+  }
+  return `<div class="avgrid">${cells.join('')}</div>${gp ? '<p class="muted" style="margin:8px 0 0">첫 칸은 구글 계정 사진입니다.</p>' : ''}`;
+}
+async function pickAvatar(v) {
+  try {
+    if (v === 'g') await remove(ref(db, `players/${S.pid}/avatar`));
+    else await set(ref(db, `players/${S.pid}/avatar`), v);
+    S.avatar = v === 'g' ? null : v;
+    drawProfile(); S.redraw?.(); toast('이미지를 바꿨습니다');
+  } catch (e) { toast('변경 실패: ' + (e.code || e.message)); }
+}
+async function loadRecent() {
+  const rooms = Object.keys((await get(ref(db, `players/${S.pid}/rooms`))).val() || {});
+  const lists = await Promise.all(rooms.map(r => get(query(ref(db, `games/${r}`), limitToLast(15)))
+    .then(s => [r, s.val() || {}]).catch(() => [r, {}])));
+  const out = [];
+  for (const [room, gs] of lists) for (const [gid, g] of Object.entries(gs)) {
+    if (!g?.players?.[S.pid]) continue;
+    out.push({ room, gid, g, res: g.results?.[S.pid], n: Object.keys(g.players).length });
+  }
+  return out.sort((a, b) => (b.g.startAt || 0) - (a.g.startAt || 0)).slice(0, 10);
+}
+async function showRecent() {
+  let list;
+  try { list = await loadRecent(); } catch (e) { list = null; }
+  const box = document.getElementById('pfBody');
+  if (!box || S.pf?.view !== 'recs') return;
+  if (!list) { box.innerHTML = '<p class="err">기록을 불러오지 못했습니다.</p>'; return; }
+  if (!list.length) { box.innerHTML = '<p class="muted">아직 경기 기록이 없습니다.</p>'; return; }
+  S.pf.list = list;
+  const d2 = t => { const d = new Date(t || 0); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  box.innerHTML = `<div class="muted" style="margin-bottom:4px">최근 경기 ${list.length}판 · 누르면 리플레이</div><table class="recs">` + list.map((x, i) => {
+    const r = x.res, done = r?.state === 'done';
+    const res = !r ? (x.g.status === 'playing' ? '진행 중' : '-') : !done ? '<span class="st-gave">포기</span>'
+      : x.n > 1 ? `<b>${r.rank}등</b>/${x.n}명` : '완료';
+    return `<tr class="${r ? 'click' : ''}" ${r ? `data-pf="rp" data-i="${i}"` : ''}>
+      <td>${d2(x.g.startAt)}<br><span class="muted">${x.n > 1 ? '방 ' + esc(x.room) : '혼자'}</span></td>
+      <td>${LEVEL[x.g.settings?.difficulty] || ''}</td>
+      <td class="r">${res}${done && r.points ? ` <span class="muted">+${r.points}</span>` : ''}</td>
+      <td class="r">${done ? fmt(r.totalSec) : ''}${r?.mistakes ? `<br><span class="muted">✕${r.mistakes}</span>` : ''}</td></tr>`;
+  }).join('') + '</table>';
+}
+$ov.addEventListener('click', async e => {
+  const el = e.target.closest('[data-pf]'); if (!el) return;
+  const a = el.dataset.pf;
+  if (a === 'close') { S.pf = null; $ov.style.display = 'none'; }
+  else if (a === 'avatar') { S.pf.view = S.pf.view === 'avatar' ? null : 'avatar'; drawProfile(); }
+  else if (a === 'pick') pickAvatar(el.dataset.v);
+  else if (a === 'name') { await renameMe(); drawProfile(); if (S.pf.view === 'recs') showRecent(); S.redraw?.(); }
+  else if (a === 'recs') { S.pf.view = S.pf.view === 'recs' ? null : 'recs'; drawProfile(); if (S.pf.view === 'recs') showRecent(); }
+  else if (a === 'rp') { const x = S.pf.list?.[+el.dataset.i]; if (x) { S.pf = null; openReplay(x.gid, S.pid, x.room, x.g, 'recs'); } }
+});
+
 // ---------- replay ----------
-async function openReplay(gid, pid) {
-  const g = S.games[gid]; if (!g) return;
-  const raw = (await get(ref(db, `moves/${S.room}/${gid}/${pid}`))).val() || {};
+async function openReplay(gid, pid, room = S.room, game = null, back = null) {
+  const g = game || S.games[gid]; if (!g) return;
+  const raw = (await get(ref(db, `moves/${room}/${gid}/${pid}`))).val() || {};
   const moves = Object.keys(raw).sort().map(k => raw[k]);
   const sol = SD.solveStr(g.puzzle), res = g.results?.[pid];
   const max = Math.max(moves.length ? moves[moves.length - 1].t : 0, res?.pureSec || 0, 1);
-  S.rp = { g, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0 };
+  S.rp = { g, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0, back };
   $ov.style.display = 'block';
   drawReplay(true);
 }
@@ -1114,9 +1212,9 @@ function replayLoop(ts) {
 }
 $ov.addEventListener('click', e => {
   const el = e.target.closest('[data-rp]'); const rp = S.rp;
-  if (!el) { if (e.target === $ov) { S.rp = null; $ov.style.display = 'none'; } return; }
+  if (!el) { if (e.target === $ov) { S.rp = null; S.pf = null; $ov.style.display = 'none'; } return; }
   const a = el.dataset.rp;
-  if (a === 'close') { S.rp = null; $ov.style.display = 'none'; }
+  if (a === 'close') { const back = rp?.back; S.rp = null; if (back) openProfile(back); else $ov.style.display = 'none'; }
   else if (a === 'play') { if (rp.t >= rp.max) rp.t = 0; rp.playing = !rp.playing; rp.last = 0; drawReplay(false); if (rp.playing) requestAnimationFrame(replayLoop); }
   else if (a === 'speed') { rp.speed = { 1: 2, 2: 4, 4: 8, 8: 1 }[rp.speed]; el.textContent = rp.speed + 'x'; }
 });
