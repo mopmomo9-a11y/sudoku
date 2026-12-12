@@ -133,7 +133,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, linkWithCredential, unlink } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getDatabase, ref, get, set, update, push, onValue, runTransaction, serverTimestamp, onDisconnect, remove, query, orderByChild, startAt, onChildAdded, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getDatabase, ref as fbRef, get as fbGet, set as fbSet, update as fbUpdate, push as fbPush, onValue as fbOnValue, runTransaction as fbRunTransaction, serverTimestamp, onDisconnect as fbOnDisconnect, remove as fbRemove, query as fbQuery, orderByChild, startAt, onChildAdded as fbOnChildAdded, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBslZxzIy5xfzgQSjly_40jicyCjSveTnk",
@@ -147,6 +147,67 @@ const firebaseConfig = {
 const fb = initializeApp(firebaseConfig);
 const auth = getAuth(fb);
 const db = getDatabase(fb);
+
+// ===== local data layer =====
+// Solo games run entirely on this device: room/game/move paths of the solo room live in memory (LS)
+// and only a finished game is uploaded, in one write. Everything else goes to Firebase as before.
+const LS = {}, LSL = [];  // local tree, local listeners
+let lsKeyN = 0;
+const lsSplit = p => p ? p.split('/') : [];
+const lsGet = p => { let o = LS; for (const k of lsSplit(p)) { if (o == null || typeof o !== 'object') return null; o = o[k]; } return o === undefined ? null : o; };
+const lsClone = v => v == null ? null : JSON.parse(JSON.stringify(v));
+const lsResolve = v => {
+  if (v && typeof v === 'object') {
+    if (v['.sv'] === 'timestamp') return now();
+    const o = {}; for (const [k, x] of Object.entries(v)) { const r = lsResolve(x); if (r != null) o[k] = r; } return Object.keys(o).length ? o : null;
+  }
+  return v;
+};
+function lsSet(p, v) {
+  v = lsResolve(lsClone(v));
+  const ks = lsSplit(p); let o = LS;
+  for (let i = 0; i < ks.length - 1; i++) { if (!o[ks[i]] || typeof o[ks[i]] !== 'object') o[ks[i]] = {}; o = o[ks[i]]; }
+  if (v == null) delete o[ks[ks.length - 1]]; else o[ks[ks.length - 1]] = v;
+  for (const l of LSL) if (l.p === p || p.startsWith(l.p + '/') || l.p.startsWith(p + '/')) if (!l.due) { l.due = true; queueMicrotask(() => { l.due = false; l.cb(lsSnap(l.p)); }); }
+}
+const lsSnap = p => { const v = lsClone(lsGet(p)); return { val: () => lsClone(v), exists: () => v != null, key: lsSplit(p).pop() }; };
+const isLocal = p => !!S.local && !!S.room && [`rooms/${S.room}`, `games/${S.room}`, `moves/${S.room}`, `roomIndex/${S.room}`, `attacks/${S.room}`, `emotes/${S.room}`, `names/${S.room}`, `players/${S.pid}/rooms/${S.room}`].some(x => p === x || p.startsWith(x + '/'));
+const ref = (_d, p = '') => ({ __p: String(p).replace(/^\/+|\/+$/g, '') });
+const fr = r => r.__p ? fbRef(db, r.__p) : fbRef(db);
+const query = (r, ...c) => isLocal(r.__p) ? { __p: r.__p, __loc: true } : { __p: r.__p, __q: fbQuery(fr(r), ...c) };
+const set = (r, v) => isLocal(r.__p) ? (lsSet(r.__p, v), Promise.resolve()) : fbSet(fr(r), v);
+const remove = r => isLocal(r.__p) ? (lsSet(r.__p, null), Promise.resolve()) : fbRemove(fr(r));
+function update(r, obj) {
+  if (!r.__p) {  // multi-path update at the root: split local and remote keys
+    const rem = {};
+    for (const [k, v] of Object.entries(obj)) { const kp = k.replace(/^\/+/, ''); if (isLocal(kp)) lsSet(kp, v); else rem[kp] = v; }
+    return Object.keys(rem).length ? fbUpdate(fbRef(db), rem) : Promise.resolve();
+  }
+  if (!isLocal(r.__p)) return fbUpdate(fr(r), obj);
+  for (const [k, v] of Object.entries(obj)) lsSet(r.__p + '/' + k, v);
+  return Promise.resolve();
+}
+function push(r, v) {
+  if (!isLocal(r.__p)) return fbPush(fr(r), v);
+  const key = 'L' + Date.now().toString(36).padStart(9, '0') + (lsKeyN++ % 1679616).toString(36).padStart(4, '0');
+  if (v !== undefined) lsSet(r.__p + '/' + key, v);
+  const pr = Promise.resolve();
+  return { key, then: pr.then.bind(pr), catch: pr.catch.bind(pr) };
+}
+const get = r => r.__q ? fbGet(r.__q) : isLocal(r.__p) ? Promise.resolve(lsSnap(r.__p)) : fbGet(fr(r));
+function onValue(r, cb) {
+  if (r.__q) return fbOnValue(r.__q, cb);
+  if (!isLocal(r.__p)) return fbOnValue(fr(r), cb);
+  LSL.push({ p: r.__p, cb }); queueMicrotask(() => cb(lsSnap(r.__p)));
+}
+const onChildAdded = (q, cb) => q.__loc || isLocal(q.__p) ? null : fbOnChildAdded(q.__q || fr(q), cb);
+const onDisconnect = r => isLocal(r.__p) ? { update: () => Promise.resolve(), set: () => Promise.resolve(), cancel: () => Promise.resolve() } : fbOnDisconnect(fr(r));
+async function runTransaction(r, fn) {
+  if (!isLocal(r.__p)) return fbRunTransaction(fr(r), fn);
+  const cur = lsClone(lsGet(r.__p)), nv = fn(cur);
+  if (nv === undefined) return { committed: false, snapshot: lsSnap(r.__p) };
+  lsSet(r.__p, nv); return { committed: true, snapshot: lsSnap(r.__p) };
+}
 
 // ===== SUDOKU START =====
 const SD = (() => {
@@ -254,13 +315,20 @@ const roomCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = '
 const params = new URLSearchParams(location.search);
 const S = {
   room: (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || null,
+  local: params.has('solo'), pauseTot: 0, hidAt: 0,
   uid: null, pid: null, name: null,
   roomData: null, games: {}, gameId: undefined,
   sol: null, solStr: '', solFor: null,
   sel: null, sticky: null, spect: null, choice: null, autoJoin: null,
   tab: 'this', viewGameId: null, emoAt: 0, recs: {}, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), setup: null, ending: {}, offset: 0, rp: null
 };
-const now = () => Date.now() + S.offset;
+// in a local solo game the clock stops while the app is in the background, so only active time counts
+const now = () => Date.now() + S.offset - (S.local ? S.pauseTot + (S.hidAt ? Date.now() - S.hidAt : 0) : 0);
+document.addEventListener('visibilitychange', () => {
+  if (!S.local) return;
+  if (document.hidden) { if (!S.hidAt) S.hidAt = Date.now(); }
+  else if (S.hidAt) { S.pauseTot += Date.now() - S.hidAt; S.hidAt = 0; }
+});
 const curGame = () => S.gameId ? S.games[S.gameId] : null;
 const me = () => curGame()?.players?.[S.pid];
 const online = pid => !!S.roomData?.presence?.[pid]?.online;
@@ -313,6 +381,8 @@ onAuthStateChanged(auth, async u => {
 
 function boot() {
   if (!S.pid || !S.name) return renderIdentity();
+  flushPending();
+  if (S.local) return enterLocal();
   if (!S.room) return renderHome();
   enterRoom();
 }
@@ -487,9 +557,9 @@ function renderHome() {
       const code = roomCode();
       try {
         const init = { createdAt: serverTimestamp(), activeAt: serverTimestamp() };
-        if (a === 'solo') init.solo = S.pid;
+        if (a === 'solo') { location.href = '?solo'; return; }
         await update(ref(db, `rooms/${code}`), init);
-        location.href = a === 'solo' ? `?room=${code}&setup=1` : '?room=' + code;
+        location.href = '?room=' + code;
       } catch (err) { toast('방 만들기 실패: ' + (err.code || err.message)); }
     }
   };
@@ -536,6 +606,10 @@ async function closeRoom(room, rd) {
 async function leaveRoom() {
   const g = curGame(), p = me();
   const playing = g && g.status === 'playing' && p?.state === 'playing';
+  if (S.local) {
+    if (playing && !confirm('나갈까요?\n풀던 판은 기록 없이 사라집니다.')) return;
+    S.leaving = true; location.href = location.pathname; return;
+  }
   if (!confirm(playing ? '퇴장할까요?\n게임 중이라 이번 판은 포기 처리됩니다.' : '방에서 퇴장할까요?')) return;
   S.leaving = true;
   try {
@@ -605,7 +679,17 @@ async function enterRoom() {
     if (!owner) await set(ref(db, `names/${S.room}/${S.name}`), S.pid);
     set(ref(db, `players/${S.pid}/rooms/${S.room}`), true).catch(() => {});
   } catch (e) { $app.innerHTML = '<p class="err">방 입장 실패: ' + esc(e.message) + '</p>'; return; }
-
+  subscribeRoom();
+}
+// solo: the room exists only on this device; leaving or reloading discards an unfinished game
+async function enterLocal() {
+  S.room = 'S' + roomCode(); S.solo = S.pid;
+  history.replaceState(null, '', '?solo');
+  lsSet(`rooms/${S.room}`, { createdAt: now(), activeAt: now(), solo: S.pid });
+  subscribeRoom();
+  claimNew();
+}
+async function subscribeRoom() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
   const pRef = ref(db, `rooms/${S.room}/presence/${S.pid}`);
   S.pRef = pRef;
@@ -624,7 +708,7 @@ async function enterRoom() {
   onChildAdded(query(ref(db, `emotes/${S.room}`), orderByChild('at'), startAt(Date.now() + S.offset - 3000)), s => showEmote(s.val()));
   setInterval(tick, 250);
   if (S.solo) onValue(ref(db, 'records'), s => { S.recs = s.val() || {}; if (S.setup) render(); });
-  if (S.solo && params.get('setup')) {
+  if (!S.local && S.solo && params.get('setup')) {
     history.replaceState(null, '', '?room=' + S.room);
     const g0 = await get(ref(db, `games/${S.room}`));
     if (!g0.exists()) claimNew();
@@ -839,7 +923,7 @@ function rankAlert(g) {
 async function checkEnd(gid, g) {
   const ps = g.players || {}, ids = Object.keys(ps);
   if (!ids.length || S.ending[gid] || S.leaving) return;
-  if (!S.connected || Date.now() - (S.connectedAt || 0) < 4000) return;  // wait until presence is fresh after (re)connect
+  if (!S.local && (!S.connected || Date.now() - (S.connectedAt || 0) < 4000)) return;  // wait until presence is fresh after (re)connect
   const act = ids.filter(p => stillActive(g, p, ps[p]));
   // everyone else is finished and the only ones left solved nothing → end now, they become spectators
   const zeroLeft = act.length && act.length < ids.length && act.every(p => zeroOf(g, ps[p], S.solStr));
@@ -850,6 +934,44 @@ async function checkEnd(gid, g) {
     if (res.committed) await finalize(gid);
   } catch (e) { S.ending[gid] = false; }
 }
+
+// ---------- solo upload (finished games only; give-ups are not recorded) ----------
+const PKEY = 'sudoku_pending';
+const pendingList = () => { try { return JSON.parse(localStorage.getItem(PKEY) || '[]'); } catch (e) { return []; } };
+function queueUpload(gid, results) {
+  const r = results[S.pid];
+  if (!r || r.state !== 'done') return;
+  const g = lsGet(`games/${S.room}/${gid}`), mv = lsGet(`moves/${S.room}/${gid}/${S.pid}`) || {};
+  const pay = {
+    [`rooms/${S.room}/createdAt`]: g.startAt, [`rooms/${S.room}/solo`]: S.pid, [`rooms/${S.room}/closedAt`]: now(),
+    [`games/${S.room}/${gid}`]: g, [`players/${S.pid}/rooms/${S.room}`]: true
+  };
+  for (const [k, v] of Object.entries(mv)) pay[`moves/${S.room}/${gid}/${S.pid}/${k}`] = v;
+  const rec = r.totalSec > 0 ? { diff: g.settings.difficulty, v: { name: r.name, pid: S.pid, room: S.room, gid, totalSec: r.totalSec, pureSec: r.pureSec, puzzle: g.puzzle } } : null;
+  const list = pendingList(); list.push({ pid: S.pid, room: S.room, pay, rec });
+  try { localStorage.setItem(PKEY, JSON.stringify(list)); } catch (e) {}
+  flushPending();
+}
+let flushing = false;
+async function flushPending() {
+  if (flushing || !S.pid) return;
+  const list = pendingList(); if (!list.length) return;
+  flushing = true;
+  const left = [];
+  for (const it of list) {
+    if (it.pid !== S.pid) { left.push(it); continue; }
+    try {
+      const pay = Object.assign({}, it.pay);
+      const room = (await fbGet(fbRef(db, `rooms/${it.room}`))).val();
+      if (room) for (const k of ['createdAt', 'solo', 'closedAt']) delete pay[`rooms/${it.room}/${k}`];  // a later game of the same solo session
+      await fbUpdate(fbRef(db), pay);
+      if (it.rec) await fbRunTransaction(fbRef(db, `records/${it.rec.diff}`), cur => (!cur || it.rec.v.totalSec < cur.totalSec) ? it.rec.v : undefined).catch(() => {});
+    } catch (e) { left.push(it); }
+  }
+  try { localStorage.setItem(PKEY, JSON.stringify(left.concat(pendingList().slice(list.length)))); } catch (e) {}
+  flushing = false;
+}
+fbOnValue(fbRef(db, '.info/connected'), s => { if (s.val()) setTimeout(flushPending, 1500); });
 
 async function finalize(gid) {
   touchRoom();
@@ -865,6 +987,7 @@ async function finalize(gid) {
   if (Object.keys(upd).length) await update(ref(db), upd);
   const results = computeResults(g, ps);
   await set(ref(db, `games/${S.room}/${gid}/results`), results);
+  if (S.local) { queueUpload(gid, results); return; }
   for (const [p, r] of Object.entries(results)) {
     if (r.state !== 'done' || !(r.totalSec > 0)) continue;
     await runTransaction(ref(db, `records/${g.settings.difficulty}`), cur =>
