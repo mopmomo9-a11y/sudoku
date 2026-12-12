@@ -2,11 +2,11 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>스도쿠 대전</title>
 <style>
-:root{--bg:#f6f5f2;--card:#fff;--tx:#1d1d1b;--tx2:#6b6a66;--bd:#dcdad3;--bd2:#5f5e5a;--ac:#2f6fd6;--acbg:#e3ecfb;--peer:#f1f0ec;--dg:#c93a3a;--dgbg:#fbe6e6;--ok:#2e8b57;--btn:#1d1d1b;--onbtn:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#222220;--tx:#ecebe7;--tx2:#a3a29d;--bd:#3a3936;--bd2:#9a9993;--ac:#7fb0ff;--acbg:#1f3050;--peer:#2a2a28;--dg:#ef7b7b;--dgbg:#4a2323;--ok:#5cc28a;--btn:#ecebe7;--onbtn:#161615}}
+:root{color-scheme:light;--bg:#f5f4f1;--card:#fff;--tx:#2a2927;--tx2:#6e6c66;--bd:#dad8d2;--bd2:#77756f;--ac:#2b3a55;--acbg:#e8ecf3;--same:#d3dae6;--peer:#efeeea;--dg:#c0392b;--dgbg:#f8e5e2;--ok:#4a4945;--btn:#2b3a55;--onbtn:#fff}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;-webkit-tap-highlight-color:transparent}
 #app{max-width:480px;margin:0 auto;padding:12px 12px 40px}
@@ -34,7 +34,7 @@ label{display:block;font-size:13px;color:var(--tx2);margin:10px 0 4px}
 .box{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:1px;background:var(--bd);min-width:0;min-height:0}
 .cell{background:var(--card);display:flex;align-items:center;justify-content:center;font-size:calc(var(--bw) / 9 * .55);line-height:1;min-width:0;min-height:0;overflow:hidden;cursor:pointer}
 .cell.g{font-weight:700}.cell.u{color:var(--ac)}
-.cell.peer{background:var(--peer)}.cell.same{background:var(--acbg)}
+.cell.peer{background:var(--peer)}.cell.same{background:var(--same)}
 .cell.wrong{background:var(--dgbg);color:var(--dg)}
 .cell.sel{box-shadow:inset 0 0 0 2px var(--ac)}
 .padwrap{position:relative;margin:12px 0}
@@ -275,6 +275,20 @@ const weekLabel = () => { const a = weekStart(), b = new Date(a.getTime() + 6 * 
 const lastSeen = pid => S.roomData?.presence?.[pid]?.lastSeen || 0;
 const ATK = { fog: '🌫️ 안개', shake: '🫨 흔들기', pad: '🔀 패드 섞기', ink: '🖌️ 먹물' };
 const givensOf = g => g.puzzle.replace(/\./g, '').length;
+// personal start: late joiners are timed from when they joined
+function zeroOf(g, v, sol) {
+  if (v?.touched || v?.mistakes) return false;  // any input, even if erased later, counts as taking part
+  const b = v?.board || g.puzzle, hid = g.settings.reveal === 'hidden';
+  for (let k = 0; k < 81; k++) if (g.puzzle[k] === '.' && b[k] !== '.' && (hid || b[k] === sol[k])) return false;
+  return true;
+}
+function t0Of(g, v) { return Math.max(g.startAt || 0, v?.joinAt || g.startAt || 0); }
+// late join is open until someone finishes or fills half of the empty cells; never in attack mode
+function canLateJoin(g) {
+  if (g.settings.attack) return false;
+  const ps = Object.values(g.players || {}), empties = 81 - givensOf(g);
+  return !ps.some(v => v.state === 'done' || progressOf(g, v) >= empties / 2);
+}
 function progressOf(g, v) {
   if (!v?.board) return 0;
   let n = 0;
@@ -627,15 +641,14 @@ function onData() {
   if (S.leaving) return;
   const gid = S.roomData.currentGameId || null;
   if (gid !== S.gameId) {
-    const initial = S.gameId === undefined;
     S.gameId = gid; S.pendingErase.clear(); S.token = null; S.fxs = {}; S.rankSig = ''; S.rankAt = 0; S.ghost = null; S.sel = null; S.sticky = null; S.spect = null; S.choice = null; S.viewGameId = null;
-    if (gid && !initial) S.autoJoin = gid;
+    if (gid) S.autoJoin = gid;  // entering mid-game joins automatically while late join is open
   }
   const g = curGame();
   if (g && S.solFor !== S.gameId) { S.solStr = SD.solveStr(g.puzzle); S.sol = SD.fromStr(S.solStr); S.solFor = S.gameId; }
   if (g && S.autoJoin === S.gameId) {
     S.autoJoin = null;
-    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt && Object.keys(g.players || {}).length < MAX_PLAYERS) joinGame(S.gameId, g.startAt);
+    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt && Object.keys(g.players || {}).length < MAX_PLAYERS && (g.settings.attack ? now() < g.startAt : canLateJoin(g))) joinGame(S.gameId, Math.max(g.startAt, Math.round(now())));
   }
   if (g && g.status === 'playing') checkEnd(S.gameId, g);
   scheduleWrongErase();
@@ -813,7 +826,7 @@ function rankAlert(g) {
   const armed = ps.some(([, v]) => v.state === 'done' || progressOf(g, v) >= empties / 2);
   if (!armed) return;
   const hidden = g.settings.reveal === 'hidden';
-  const fin = ps.filter(([, v]) => v.state === 'done').sort((a, b) => ((a[1].endAt || 0) + (hidden ? 0 : (a[1].penaltySec || 0) * 1000)) - ((b[1].endAt || 0) + (hidden ? 0 : (b[1].penaltySec || 0) * 1000)));
+  const fin = ps.filter(([, v]) => v.state === 'done').sort((a, b) => ((a[1].endAt || 0) - t0Of(g, a[1]) + (hidden ? 0 : (a[1].penaltySec || 0) * 1000)) - ((b[1].endAt || 0) - t0Of(g, b[1]) + (hidden ? 0 : (b[1].penaltySec || 0) * 1000)));
   const play = ps.filter(([, v]) => v.state === 'playing').sort((a, b) => progressOf(g, b[1]) - progressOf(g, a[1]));
   const top = [...fin, ...play].slice(0, 3);
   const sig = top.map(([pid]) => pid).join(',');
@@ -831,7 +844,10 @@ async function checkEnd(gid, g) {
   const ps = g.players || {}, ids = Object.keys(ps);
   if (!ids.length || S.ending[gid] || S.leaving) return;
   if (!S.connected || Date.now() - (S.connectedAt || 0) < 4000) return;  // wait until presence is fresh after (re)connect
-  if (ids.some(p => stillActive(g, p, ps[p]))) return;
+  const act = ids.filter(p => stillActive(g, p, ps[p]));
+  // everyone else is finished and the only ones left solved nothing → end now, they become spectators
+  const zeroLeft = act.length && act.length < ids.length && act.every(p => zeroOf(g, ps[p], S.solStr));
+  if (act.length && !zeroLeft) return;
   S.ending[gid] = true;
   try {
     const res = await runTransaction(ref(db, `games/${S.room}/${gid}/status`), cur => cur === 'playing' ? 'finished' : undefined);
@@ -885,8 +901,10 @@ async function finalize(gid) {
 
 function computeResults(g, ps) {
   const hidden = g.settings.reveal === 'hidden', fin = [], gave = [];
+  const multi = Object.keys(ps).length >= 2, sol = multi ? SD.solveStr(g.puzzle) : '';
   for (const [pid, v] of Object.entries(ps)) {
-    const pure = Math.max(0, ((v.endAt || g.startAt) - g.startAt) / 1000);
+    if (multi && v.state !== 'done' && zeroOf(g, v, sol)) continue;  // solved nothing → counted as a spectator
+    const pure = Math.max(0, ((v.endAt || t0Of(g, v)) - t0Of(g, v)) / 1000);
     const row = { pid, name: v.name, mistakes: v.mistakes || 0, penaltySec: v.penaltySec || 0, pure, total: pure + (v.penaltySec || 0), joinAt: v.joinAt || g.startAt, endAt: v.endAt || g.startAt };
     (v.state === 'done' ? fin : gave).push(row);
   }
@@ -905,10 +923,11 @@ async function place(i, n) {
   if (!g || !p || p.state !== 'playing' || g.puzzle[i] !== '.') return;
   if (p.lockUntil && now() < p.lockUntil) return;
   if (now() < g.startAt) return;
+  if (g.settings.reveal === 'instant' && p.board[i] === S.solStr[i]) return; // 맞춘 칸은 잠금
   const b = p.board.split(''), v = b[i] === String(n) ? 0 : n;
   b[i] = v ? String(v) : '.';
   const bs = b.join(''), filled = b.filter(c => c !== '.').length, instant = g.settings.reveal === 'instant';
-  const upd = { board: bs, filled, lastAt: serverTimestamp() };
+  const upd = { board: bs, filled, lastAt: serverTimestamp(), touched: true };
   if (instant && v && v !== S.sol[i]) {
     const m = (p.mistakes || 0) + 1; upd.mistakes = m;
     if (g.settings.timePenalty) upd.penaltySec = (p.penaltySec || 0) + 30 * m;
@@ -952,7 +971,7 @@ async function claimNew(keepSetup) {
     if (!r.committed) return toast('다른 사람이 준비 중입니다');
     if (keepSetup) return;
     const last = Object.values(S.games).sort((a, b) => (b.startAt || 0) - (a.startAt || 0))[0];
-    S.setup = Object.assign({ difficulty: 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {});
+    S.setup = Object.assign({ difficulty: 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {}, { ghost: false });
     render();
   } catch (e) { toast('실패: ' + e.message); }
 }
@@ -1007,7 +1026,7 @@ function leaderOf(g) {
   if (g.status === 'finished') return Object.entries(g.results || {}).find(([, r]) => r.rank === 1)?.[0] || null;
   if (g.settings.reveal === 'hidden') return null;
   const done = Object.entries(g.players || {}).filter(([, v]) => v.state === 'done');
-  done.sort((a, b) => ((a[1].endAt || 0) + (a[1].penaltySec || 0) * 1000) - ((b[1].endAt || 0) + (b[1].penaltySec || 0) * 1000));
+  done.sort((a, b) => ((a[1].endAt || 0) - t0Of(g, a[1]) + (a[1].penaltySec || 0) * 1000) - ((b[1].endAt || 0) - t0Of(g, b[1]) + (b[1].penaltySec || 0) * 1000));
   return done[0]?.[0] || null;
 }
 function crownHTML(isFirst) {
@@ -1018,7 +1037,8 @@ function playersHTML(g) {
   const order = { done: 0, playing: 1, gaveup: 2 };
   const rows = Object.entries(ps).sort((a, b) => (order[a[1].state] - order[b[1].state]) || (b[1].filled || 0) - (a[1].filled || 0)).map(([pid, v]) => {
     let st;
-    if (v.state === 'done') st = '완료 ' + fmt(((v.endAt || 0) - g.startAt) / 1000 + (hidden && playing ? 0 : (v.penaltySec || 0)));
+    if (!playing && g.results && !g.results[pid]) st = '관전';
+    else if (v.state === 'done') st = '완료 ' + fmt(((v.endAt || 0) - t0Of(g, v)) / 1000 + (hidden && playing ? 0 : (v.penaltySec || 0)));
     else if (v.state === 'gaveup') st = '포기';
     else st = `${v.filled || 0}/81`;
     if (!(hidden && playing) && v.state !== 'gaveup') st += ` · ✕${v.mistakes || 0}`;
@@ -1065,10 +1085,10 @@ function viewWatch(g, p) {
   if (!S.spect || !g.players?.[S.spect]) S.spect = (others.find(([, v]) => v.state === 'playing') || others[0] || [])[0] || null;
   const t = S.spect ? g.players[S.spect] : null, hidden = g.settings.reveal === 'hidden';
   let mine = '<p class="muted">관전 중입니다. 다음 게임부터 자동으로 참여합니다.</p>';
-  if (p?.state === 'done') mine = `<p><b>완료!</b> ${hidden ? '결과는 모두 끝나면 공개됩니다.' : '기록 ' + fmt(((p.endAt || 0) - g.startAt) / 1000 + (p.penaltySec || 0))}</p>`;
+  if (p?.state === 'done') mine = `<p><b>완료!</b> ${hidden ? '결과는 모두 끝나면 공개됩니다.' : '기록 ' + fmt(((p.endAt || 0) - t0Of(g, p)) / 1000 + (p.penaltySec || 0))}</p>`;
   if (p?.state === 'gaveup') mine = '<p><b>포기했습니다.</b> 다른 사람을 관전할 수 있습니다.</p>';
   const chips = others.map(([pid, v]) => `<span class="chip ${pid === S.spect ? 'on' : ''}" data-act="spect" data-pid="${pid}">${esc(v.name)}</span>`).join('');
-  if (p?.state === 'done' && others.some(([, v]) => v.state === 'playing'))
+  if (p?.state !== 'playing' && others.some(([, v]) => v.state === 'playing'))  // finished, gave up or just watching
     mine += `<div class="muted">응원 보내기</div><div id="emobar"><div class="emobar">${EMOS.map((c, i) => `<button data-act="emo" data-e="e${i}"><img src="${emoUrl(c)}" alt="" loading="lazy"></button>`).join('')}</div>
       <div class="tsbar">${STICKERS.map((t, i) => `<button data-act="emo" data-e="t${i}">${t}</button>`).join('')}</div></div>
       <p class="muted" style="font-size:11px;margin:8px 0 0">애니메이션 이모지: Google Noto Emoji (CC BY 4.0)</p>`;
@@ -1083,8 +1103,8 @@ function viewWatch(g, p) {
 function viewChoice(g) {
   return `<div class="card"><p><b>진행 중인 게임이 있습니다</b></p>
     <p class="muted">${LEVEL[g.settings.difficulty]} · ${g.settings.reveal === 'instant' ? '즉시' : '숨김'} · 경과 <span id="elapsed"></span></p>
-    <p class="muted">지금 참여해도 시간은 게임 시작 시각부터 잽니다.</p>
-    ${Object.keys(g.players || {}).length >= MAX_PLAYERS ? `<p class="muted">인원이 가득 찼습니다 (${MAX_PLAYERS}명). 관전만 가능합니다.</p><button class="pri" data-act="watch" style="width:100%">관전</button></div>` :
+    ${canLateJoin(g) ? '<p class="muted">지금 참여하면 내 시간은 참여한 순간부터 잽니다. 아무도 절반을 채우기 전까지만 참여할 수 있어요.</p>' : ''}
+    ${Object.keys(g.players || {}).length >= MAX_PLAYERS || !canLateJoin(g) ? `<p class="muted">${Object.keys(g.players || {}).length >= MAX_PLAYERS ? `인원이 가득 찼습니다 (${MAX_PLAYERS}명).` : g.settings.attack ? '방해 모드 게임은 중간 참여가 안 됩니다.' : '이미 절반 넘게 진행돼 중간 참여가 마감됐습니다.'} 관전하다가 다음 게임부터 자동으로 참여합니다.</p><button class="pri" data-act="watch" style="width:100%">관전</button></div>` :
     `<div class="row" style="margin-top:10px"><button class="pri" data-act="joinnow" style="flex:1">지금 참여</button><button data-act="watch" style="flex:1">관전</button></div></div>`}
     ${playersHTML(g)}`;
 }
@@ -1175,7 +1195,7 @@ function tick() {
   const el = document.getElementById('elapsed');
   if (el) el.textContent = fmt((now() - g.startAt) / 1000);
   if (!p || p.state !== 'playing') return;
-  const t = document.getElementById('timer'); if (t) t.textContent = fmt((now() - g.startAt) / 1000);
+  const t = document.getElementById('timer'); if (t) t.textContent = fmt(Math.max(0, now() - t0Of(g, p)) / 1000);
   const cd = document.getElementById('cd');
   if (cd) {
     const left = g.startAt - now();
@@ -1212,7 +1232,7 @@ $app.addEventListener('click', e => {
   else if (a === 'copy') { navigator.clipboard?.writeText(roomLink()).then(() => toast('링크를 복사했습니다'), () => prompt('링크를 복사하세요', roomLink())); }
   else if (a === 'google') { S.onGoogle = render; linkGoogle(); }
   else if (a === 'spect') { S.spect = el.dataset.pid; render(); }
-  else if (a === 'joinnow') joinGame(S.gameId, serverTimestamp());
+  else if (a === 'joinnow') { const g = curGame(); if (g && g.status === 'playing' && canLateJoin(g)) joinGame(S.gameId, serverTimestamp()); else { toast('지금은 참여할 수 없어 관전합니다'); S.choice = 'watch'; render(); } }
   else if (a === 'watch') { S.choice = 'watch'; render(); }
   else if (a === 'new') claimNew();
   else if (a === 'set') { S.setup[el.dataset.k] = el.dataset.v; render(); }
@@ -1384,7 +1404,8 @@ async function loadRecent() {
   const out = [];
   for (const [room, gs] of lists) for (const [gid, g] of Object.entries(gs)) {
     if (!g?.players?.[S.pid]) continue;
-    out.push({ room, gid, g, res: g.results?.[S.pid], n: Object.keys(g.players).length });
+    if (g.status === 'finished' && g.results && !g.results[S.pid]) continue;  // spectated
+    out.push({ room, gid, g, res: g.results?.[S.pid], n: g.results ? Object.keys(g.results).length : Object.keys(g.players).length });
   }
   return out.sort((a, b) => (b.g.startAt || 0) - (a.g.startAt || 0)).slice(0, 10);
 }
