@@ -1090,7 +1090,8 @@ async function claimNew(keepSetup) {
     if (!r.committed) return toast('다른 사람이 준비 중입니다');
     if (keepSetup) return;
     const last = Object.values(S.games).sort((a, b) => (b.startAt || 0) - (a.startAt || 0))[0];
-    S.setup = Object.assign({ difficulty: 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {}, { ghost: false });
+    let lastDiff = null; try { lastDiff = localStorage.getItem('sudoku_last_diff'); } catch (e) {}
+    S.setup = Object.assign({ difficulty: LEVEL[lastDiff] ? lastDiff : 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {}, { ghost: false });
     render();
   } catch (e) { toast('실패: ' + e.message); }
 }
@@ -1098,6 +1099,7 @@ async function claimNew(keepSetup) {
 async function startGame(opts = {}) {
   touchRoom();
   const st = Object.assign({}, S.setup);
+  try { localStorage.setItem('sudoku_last_diff', st.difficulty); } catch (e) {}  // new rooms start at the last difficulty played
   if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
   if (S.solo) {
     st.attack = false; st.rankAlert = false;
