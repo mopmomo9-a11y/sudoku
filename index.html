@@ -99,6 +99,11 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 #emobar.cool button{opacity:.3}
 .avbtn{width:38px;height:38px;padding:0;border-radius:50%;overflow:hidden;flex-shrink:0;border:2px solid var(--bd2);background:var(--card)}
 .avbtn img{width:100%;height:100%;display:block;object-fit:cover}
+.av{position:relative;display:inline-block;flex-shrink:0;vertical-align:middle}
+.av img{width:100%;height:100%;border-radius:50%;display:block;object-fit:cover;image-rendering:auto}
+.av .stb{position:absolute;right:-3px;bottom:-3px;min-width:13px;height:13px;border-radius:7px;font-size:9px;line-height:13px;color:#fff;text-align:center;border:1.5px solid #fff;padding:0 2px}
+.avbtn{overflow:visible}.avbtn .av img{border:0}
+.avsec{margin:10px 0 4px;font-size:13px}
 .avbig{width:84px;height:84px;border-radius:50%;object-fit:cover;border:2px solid var(--bd2);background:var(--card);display:block;margin:4px auto 6px}
 .pfmenu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}
 .pfmenu button.on{background:var(--acbg);color:var(--ac);border-color:var(--ac)}
@@ -106,7 +111,6 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .avgrid button{padding:4px;border-radius:12px;display:flex;justify-content:center}
 .avgrid button.on{background:var(--acbg);border-color:var(--ac);border-width:2px}
 .avgrid img{width:100%;max-width:52px;aspect-ratio:1;border-radius:50%;object-fit:cover}
-.avbtn img,.avbig,.avgrid img{image-rendering:pixelated;image-rendering:crisp-edges}
 .recs td{font-size:13px;padding:7px 3px}
 .gtag{display:inline-block;min-width:20px;padding:1px 7px;border-radius:99px;background:var(--acbg);color:var(--ac);font-size:12px;font-weight:700;text-align:center}
 .pfmenu.adm{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -281,6 +285,8 @@ onAuthStateChanged(auth, async u => {
     if (S.pid) S.name = (await get(ref(db, `players/${S.pid}/name`))).val();
     if (S.pid) S.avatar = (await get(ref(db, `players/${S.pid}/avatar`))).val() || null;
     if (S.pid) S.group = (await get(ref(db, `players/${S.pid}/group`))).val() || 'F';
+    if (S.pid) S.career = (await get(ref(db, `career/${S.pid}`))).val() || null;
+    if (S.pid && S.name) syncGoogleFlag();
   } catch (e) { S.pid = null; }
   boot();
 });
@@ -387,6 +393,7 @@ async function onGoogleCred(mode, resp) {
     if (mode === 'signin') { await signInWithCredential(auth, cred); location.reload(); return; }
     await linkWithCredential(auth.currentUser, cred);
     await set(ref(db, `players/${S.pid}/google`), true);
+    syncGoogleFlag();
     close(); toast('구글 계정이 연결됐습니다'); S.onGoogle?.();
   } catch (e) {
     if (e.code === 'auth/credential-already-in-use' || e.code === 'auth/email-already-in-use') {
@@ -402,6 +409,7 @@ async function unlinkGoogle() {
   try {
     await unlink(auth.currentUser, 'google.com');
     await remove(ref(db, `players/${S.pid}/google`)).catch(() => {});
+    await remove(ref(db, `emails/${S.pid}`)).catch(() => {});
     toast('구글 연결을 해제했습니다');
     S.redraw?.(); if (S.pf) drawProfile();
   } catch (e) { alert('연결 해제 실패: ' + (e.code || e.message)); }
@@ -546,7 +554,8 @@ async function joinGame(gid, joinAt) {
   const g = S.games[gid];
   await set(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), {
     name: S.name, board: g.puzzle, filled: g.puzzle.replace(/\./g, '').length,
-    mistakes: 0, penaltySec: 0, lockUntil: 0, state: 'playing', joinAt, lastAt: joinAt
+    mistakes: 0, penaltySec: 0, lockUntil: 0, state: 'playing', joinAt, lastAt: joinAt,
+    av: publicAv(), cs: cumStage(S.career)
   });
 }
 
@@ -757,7 +766,15 @@ async function finalize(gid) {
     cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
     return cur;
   };
-  const mk = weekKey();
+  const mk = weekKey(), N = Object.keys(results).length;
+  if (N >= 2) for (const [p, r] of Object.entries(results)) {
+    const pct = r.state === 'done' && r.rank > 0 ? (N - r.rank) / (N - 1) : 0;
+    await runTransaction(ref(db, `career/${p}`), cur => {
+      cur = cur || { n: 0, sum: 0 };
+      if (cur.last === gid) return;
+      return { n: cur.n + 1, sum: Math.round((cur.sum + pct) * 1000) / 1000, last: gid };
+    }).then(x => { if (p === S.pid && x.committed) S.career = x.snapshot.val(); }).catch(() => {});
+  }
   for (const [p, r] of Object.entries(results)) {
     await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r));
     await runTransaction(ref(db, `stats/${mk}/${p}`), add(r)).catch(() => {});
@@ -904,7 +921,7 @@ function playersHTML(g) {
     if (!(hidden && playing) && v.state !== 'gaveup') st += ` · ✕${v.mistakes || 0}`;
     const cls = v.state === 'done' ? 'st-done' : v.state === 'gaveup' ? 'st-gave' : 'st-play';
     const off = v.state === 'playing' && playing && !online(pid) ? `<span class="grace" data-ls="${lastSeen(pid)}"></span>` : '';
-    return `<div class="p"><span class="${pid === S.pid ? 'me' : ''}"><span class="dot ${online(pid) ? 'on' : ''}"></span><span class="${cls}">${esc(v.name)}</span>${v.state === 'done' ? crownHTML(pid === lead) : ''}${pid === S.pid ? ' (나)' : ''}${off}</span><span>${st}</span></div>`;
+    return `<div class="p"><span class="${pid === S.pid ? 'me' : ''}"><span class="dot ${online(pid) ? 'on' : ''}"></span>${avHTML(pid === S.pid ? publicAv() : v.av, v.cs, 22)} <span class="${cls}">${esc(v.name)}</span>${v.state === 'done' ? crownHTML(pid === lead) : ''}${pid === S.pid ? ' (나)' : ''}${off}</span><span>${st}</span></div>`;
   }).join('');
   return `<div class="card plist"><div class="muted" style="margin-bottom:4px">참여자</div>${rows}</div>`;
 }
@@ -1003,8 +1020,9 @@ function viewResults() {
       const rows = Object.entries(res).sort((a, b) => (a[1].rank || 99) - (b[1].rank || 99));
       const gh = vg.ghost, myr = res[S.pid];
       const ghLine = gh && myr ? `<p style="margin:0 0 8px">👻 ${esc(gh.name)} ${fmt(gh.totalSec)} · 나 ${myr.state === 'done' ? fmt(myr.totalSec) : '포기'}${myr.state === 'done' ? ` → <b>${myr.totalSec <= gh.totalSec ? fmt(gh.totalSec - myr.totalSec) + ' 빠름 🎉' : fmt(myr.totalSec - gh.totalSec) + ' 느림'}</b>` : ''}</p>` : '';
+      const NN = rows.length;
       table = ghLine + '<table>' + rows.map(([pid, r]) => `<tr class="click" data-act="replay" data-pid="${pid}">
-        <td>${r.rank || '-'}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}${r.state === 'done' ? crownHTML(r.rank === 1) : ''}</td>
+        <td>${r.rank || '-'}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(vg.players?.[pid]?.av, gameStage(r, NN) || vg.players?.[pid]?.cs, 26)} ${esc(r.name)}${r.state === 'done' ? crownHTML(r.rank === 1) : ''}</td>
         <td class="r">${r.state === 'done' ? fmt(r.totalSec) + (r.penaltySec ? ` <span class="pen">(+${fmt(r.penaltySec)})</span>` : '') : '포기'}</td>
         <td class="r">${r.state === 'done' ? '✕' + r.mistakes : ''}</td><td class="r">${r.points ? '+' + r.points : ''}</td></tr>`).join('') + '</table><p class="muted">이름을 누르면 리플레이를 볼 수 있습니다.</p>';
     }
@@ -1115,10 +1133,38 @@ const isAdmin = () => (googleInfo()?.email || '').toLowerCase() === ADMIN_EMAIL;
 const canMakeRoom = () => isAdmin() || myGroup() !== 'F';
 
 // ---------- profile ----------
-const AV_N = 30;
-const avURL = id => `avatars/${String(id).padStart(2, '0')}.png`;
-const myAvatarSrc = () => S.avatar ? avURL(S.avatar) : (googleInfo()?.photoURL || avURL(1));
-const avBtn = () => S.pid ? `<button class="avbtn" data-me="1" aria-label="내 프로필"><img src="${esc(myAvatarSrc())}" alt="" referrerpolicy="no-referrer"></button>` : '';
+const BASES = [['rat', '쥐'], ['ox', '소'], ['tiger', '호랑이'], ['rabbit', '토끼'], ['dragon', '용'], ['snake', '뱀'], ['horse', '말'],
+  ['sheep', '양'], ['monkey', '원숭이'], ['rooster', '닭'], ['dog', '개'], ['pig', '돼지'], ['cat', '고양이']];
+const STAGE_NAME = ['', '최악', '우울', '걱정', '보통', '기분 좋음', '여유', '최고'];
+const STAGE_COLOR = ['', '#4b5563', '#8a93a6', '#9fb3c8', '#5fb87a', '#4cc9f0', '#ffb703', '#e09f00'];
+const DEFAULT_STAGE = 3, MIN_GAMES = 5;
+const baseURL = (sp, st) => `avatars/base/${sp}-${st}.svg`;
+// avatar code: '01'..'30' emoji | 'z:<species>' base character | 'g' google photo (self only) | empty -> cat
+const okAv = c => !!c && (c === 'g' || (c.startsWith('z:') && BASES.some(([sp]) => 'z:' + sp === c)));
+const myAvCode = () => okAv(S.avatar) ? S.avatar : 'z:cat';
+const publicAv = () => { const c = myAvCode(); return c === 'g' ? 'z:cat' : c; };
+function cumStage(c) {
+  if (!c || !(c.n >= MIN_GAMES)) return DEFAULT_STAGE;
+  const a = c.sum / c.n;
+  return a < .15 ? 1 : a < .3 ? 2 : a < .45 ? 3 : a < .55 ? 4 : a < .7 ? 5 : a < .85 ? 6 : 7;
+}
+function gameStage(r, N) {
+  if (!r || N < 2) return null;
+  if (r.state !== 'done' || !(r.rank > 0)) return 1;
+  return 1 + Math.round(6 * (N - r.rank) / (N - 1));
+}
+// returns <span> with image (+ stage badge for non-base images)
+function avHTML(code, stage, size = 24, self = false) {
+  code = okAv(code) ? code : 'z:cat'; stage = stage || DEFAULT_STAGE;
+  let src, base = false;
+  if (code.startsWith('z:')) { src = baseURL(code.slice(2), stage); base = true; }
+  else if (code === 'g') src = self ? (googleInfo()?.photoURL || baseURL('cat', stage)) : baseURL('cat', stage), base = !self || !googleInfo()?.photoURL;
+  const ring = base ? '' : `box-shadow:0 0 0 2px ${STAGE_COLOR[stage]};`;
+  const badge = base ? '' : `<b class="stb" style="background:${STAGE_COLOR[stage]}">${stage}</b>`;
+  return `<span class="av" style="width:${size}px;height:${size}px"><img src="${esc(src)}" alt="" referrerpolicy="no-referrer" style="${ring}">${badge}</span>`;
+}
+const myAvatarSrc = () => { const c = myAvCode(); return c.startsWith('z:') ? baseURL(c.slice(2), cumStage(S.career)) : (googleInfo()?.photoURL || baseURL('cat', cumStage(S.career))); };
+const avBtn = () => S.pid ? `<button class="avbtn" data-me="1" aria-label="내 프로필">${avHTML(myAvCode(), cumStage(S.career), 38, true)}</button>` : '';
 document.addEventListener('click', e => { if (e.target.closest('[data-me]')) openProfile(); });
 
 function openProfile(view = null) {
@@ -1128,24 +1174,48 @@ function openProfile(view = null) {
   if (view === 'recs') showRecent();
   if (view === 'admin') showAdmin();
 }
+function syncGoogleFlag() {
+  const gi = googleInfo(); if (!S.pid) return;
+  if (gi) {
+    set(ref(db, `players/${S.pid}/google`), true).catch(() => {});
+    if (gi.email) set(ref(db, `emails/${S.pid}`), gi.email.toLowerCase()).catch(() => {});
+  }
+}
+async function deletePlayer(pid) {
+  const x = S.pf?.players?.find(p => p.pid === pid); if (!x || pid === S.pid) return;
+  if (!confirm(`'${x.name}' 계정을 삭제할까요?\n\n닉네임, 그룹, 이미지, PIN, 이번 주 순위 기록이 지워지고 되돌릴 수 없습니다.\n지난 경기 기록(리플레이)은 남습니다.\n그 사람은 다음 접속 때 처음 참여 화면이 나옵니다.`)) return;
+  try {
+    await auth.currentUser.getIdToken(true);
+    const p = (await get(ref(db, `players/${pid}`))).val() || {};
+    const u = { [`players/${pid}`]: null, [`secrets/${pid}`]: null, [`links/${pid}`]: null, [`emails/${pid}`]: null, [`career/${pid}`]: null, [`stats/${weekKey()}/${pid}`]: null };
+    for (const r of Object.keys(p.rooms || {})) if (p.name) u[`names/${r}/${p.name}`] = null;
+    await update(ref(db), u);
+    toast(`'${x.name}' 계정을 삭제했습니다`);
+    showAdmin();
+  } catch (e) { alert('삭제 실패: ' + (e.code || e.message) + '\n보안 규칙이 최신인지 확인해 주세요.'); }
+}
 async function showAdmin() {
   let all;
+  let mails = {};
   try { all = (await get(ref(db, 'players'))).val() || {}; } catch (e) { all = null; }
+  try { mails = (await get(ref(db, 'emails'))).val() || {}; } catch (e) { mails = {}; }
   const box = document.getElementById('pfBody');
   if (!box || S.pf?.view !== 'admin') return;
   if (!all) { box.innerHTML = '<p class="err">플레이어 목록을 불러오지 못했습니다.</p>'; return; }
   const list = Object.entries(all).filter(([, p]) => p && p.name)
-    .map(([pid, p]) => ({ pid, name: p.name, group: GROUPS.includes(p.group) ? p.group : 'F', at: p.createdAt || 0 }))
+    .map(([pid, p]) => ({ pid, name: p.name, group: GROUPS.includes(p.group) ? p.group : 'F', at: p.createdAt || 0, google: !!p.google || !!mails[pid], email: mails[pid] || '' }))
     .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name, 'ko'));
   S.pf.players = list;
   const q = (S.pf.q || '').trim().toLowerCase();
-  const counts = GROUPS.map(g => `${g} ${list.filter(x => x.group === g).length}`).join(' · ');
+  const counts = GROUPS.map(g => `${g} ${list.filter(x => x.group === g).length}`).join(' · ') + ` · 구글 ${list.filter(x => x.google).length}`;
   box.innerHTML = `<input id="admQ" placeholder="닉네임 검색" value="${esc(S.pf.q || '')}" style="width:100%;margin-bottom:6px">
     <div class="muted" style="margin-bottom:6px">전체 ${list.length}명 · ${counts}</div>
     <table class="recs">${list.filter(x => !q || x.name.toLowerCase().includes(q)).map(x => `<tr>
-      <td>${esc(x.name)}${x.pid === S.pid ? ' <span class="muted">(나)</span>' : ''}</td>
+      <td style="min-width:0;overflow-wrap:anywhere">${esc(x.name)}${x.pid === S.pid ? ' <span class="muted">(나)</span>' : ''}<br>
+        <span class="${x.google ? 'gtag' : 'muted'}" style="font-size:11px">${x.google ? '구글 ✓' : '구글 ✕'}</span>${x.email ? ` <span class="muted" style="font-size:11px">${esc(x.email)}</span>` : ''}</td>
       <td class="r"><div class="gsel" style="justify-content:flex-end">${GROUPS.map(g =>
-        `<button data-pf="setg" data-pid="${esc(x.pid)}" data-g="${g}" class="${x.group === g ? 'on' : ''}">${g}</button>`).join('')}</div></td></tr>`).join('')}</table>`;
+        `<button data-pf="setg" data-pid="${esc(x.pid)}" data-g="${g}" class="${x.group === g ? 'on' : ''}">${g}</button>`).join('')}</div>
+        ${x.pid === S.pid ? '' : `<button class="sm" data-pf="delp" data-pid="${esc(x.pid)}" style="margin-top:4px;color:var(--err,#d62839);border-color:currentColor;font-size:12px;padding:2px 8px">계정 삭제</button>`}</td></tr>`).join('')}</table>`;
   const inp = document.getElementById('admQ');
   inp.oninput = () => { S.pf.q = inp.value; const pos = inp.selectionStart; showAdmin().then(() => { const i = document.getElementById('admQ'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }); };
 }
@@ -1158,10 +1228,15 @@ async function setGroup(pid, g) {
     showAdmin();
   } catch (e) { alert('그룹 변경 실패: ' + (e.code || e.message) + '\n보안 규칙이 최신인지 확인해 주세요.'); }
 }
+function stageLine() {
+  const c = S.career, st = cumStage(c);
+  return `누적 ${st}단계 · ${STAGE_NAME[st]}` + (c && c.n ? ` (${c.n}판${c.n < MIN_GAMES ? `, ${MIN_GAMES}판부터 반영` : ` · 평균 ${Math.round(c.sum / c.n * 100)}점`})` : ` (아직 기록 없음, ${MIN_GAMES}판부터 반영)`);
+}
 function drawProfile() {
   const v = S.pf?.view, gi = googleInfo();
   $ov.innerHTML = `<div class="in"><div class="top"><b>내 프로필</b><button class="sm" data-pf="close">닫기</button></div>
-    <img class="avbig" src="${esc(myAvatarSrc())}" alt="" referrerpolicy="no-referrer">
+    <div style="display:flex;justify-content:center;margin:4px 0 6px">${avHTML(myAvCode(), cumStage(S.career), 88, true)}</div>
+    <div class="muted" style="text-align:center;font-size:12px;margin-bottom:2px">${stageLine()}</div>
     <div style="text-align:center"><b>${esc(S.name)}</b> <span class="gtag">${myGroup()} 그룹</span>${isAdmin() ? ' <span class="gtag">관리자</span>' : ''}</div>
     <div class="row" style="margin-top:10px;padding:10px 12px;border:1px solid var(--bd);border-radius:12px">${gi
       ? `<span class="muted" style="min-width:0;overflow-wrap:anywhere">구글 연결됨 ✓<br>${esc(gi.email || '')}</span><button class="sm" data-pf="unlink" style="white-space:nowrap;flex-shrink:0">연결 해제</button>`
@@ -1174,20 +1249,16 @@ function drawProfile() {
     <div id="pfBody">${v === 'avatar' ? avatarGrid() : v === 'recs' || v === 'admin' ? '<p class="muted">불러오는 중…</p>' : ''}</div></div>`;
 }
 function avatarGrid() {
-  const gp = googleInfo()?.photoURL;
-  const cells = [];
-  if (gp) cells.push(`<button data-pf="pick" data-v="g" class="${!S.avatar ? 'on' : ''}" aria-label="구글 사진"><img src="${esc(gp)}" alt="" referrerpolicy="no-referrer"></button>`);
-  for (let i = 1; i <= AV_N; i++) {
-    const id = String(i).padStart(2, '0');
-    cells.push(`<button data-pf="pick" data-v="${id}" class="${S.avatar === id ? 'on' : ''}"><img src="${avURL(id)}" alt="" loading="lazy"></button>`);
-  }
-  return `<div class="avgrid">${cells.join('')}</div>${gp ? '<p class="muted" style="margin:8px 0 0">첫 칸은 구글 계정 사진입니다.</p>' : ''}`;
+  const gp = googleInfo()?.photoURL, cur = myAvCode(), st = cumStage(S.career);
+  const base = BASES.map(([sp, ko]) => `<button data-pf="pick" data-v="z:${sp}" class="${cur === 'z:' + sp ? 'on' : ''}" title="${ko}"><img src="${baseURL(sp, st)}" alt="${ko}" loading="lazy" style="image-rendering:auto"></button>`).join('');
+  return `<div class="avsec"><b>기본 캐릭터</b> <span class="muted">· 성적에 따라 7단계로 꾸밈이 바뀝니다</span></div><div class="avgrid">${base}</div>
+    ${gp ? `<div class="avsec"><b>구글 사진</b> <span class="muted">· 나에게만 보이고, 다른 사람에게는 고양이로 보입니다</span></div><div class="avgrid"><button data-pf="pick" data-v="g" class="${cur === 'g' ? 'on' : ''}"><img src="${esc(gp)}" alt="" referrerpolicy="no-referrer"></button></div>` : ''}`;
 }
 async function pickAvatar(v) {
   try {
-    if (v === 'g') await remove(ref(db, `players/${S.pid}/avatar`));
+    if (v === 'z:cat') await remove(ref(db, `players/${S.pid}/avatar`));
     else await set(ref(db, `players/${S.pid}/avatar`), v);
-    S.avatar = v === 'g' ? null : v;
+    S.avatar = v === 'z:cat' ? null : v;
     drawProfile(); S.redraw?.(); toast('이미지를 바꿨습니다');
   } catch (e) { toast('변경 실패: ' + (e.code || e.message)); }
 }
@@ -1215,8 +1286,9 @@ async function showRecent() {
     const r = x.res, done = r?.state === 'done';
     const res = !r ? (x.g.status === 'playing' ? '진행 중' : '-') : !done ? '<span class="st-gave">포기</span>'
       : x.n > 1 ? `<b>${r.rank}등</b>/${x.n}명` : '완료';
+    const gs = gameStage(r, x.n);
     return `<tr class="${r ? 'click' : ''}" ${r ? `data-pf="rp" data-i="${i}"` : ''}>
-      <td>${d2(x.g.startAt)}<br><span class="muted">${x.n > 1 ? '방 ' + esc(x.room) : '혼자'}</span></td>
+      <td>${gs ? avHTML(publicAv(), gs, 26) : ''}</td><td>${d2(x.g.startAt)}<br><span class="muted">${x.n > 1 ? '방 ' + esc(x.room) : '혼자'}</span></td>
       <td>${LEVEL[x.g.settings?.difficulty] || ''}</td>
       <td class="r">${res}${done && r.points ? ` <span class="muted">+${r.points}</span>` : ''}</td>
       <td class="r">${done ? fmt(r.totalSec) : ''}${r?.mistakes ? `<br><span class="muted">✕${r.mistakes}</span>` : ''}</td></tr>`;
@@ -1232,6 +1304,7 @@ $ov.addEventListener('click', async e => {
   else if (a === 'unlink') unlinkGoogle();
   else if (a === 'admin') { S.pf.view = S.pf.view === 'admin' ? null : 'admin'; drawProfile(); if (S.pf.view === 'admin') showAdmin(); }
   else if (a === 'setg') { if (isAdmin()) setGroup(el.dataset.pid, el.dataset.g); }
+  else if (a === 'delp') { if (isAdmin()) deletePlayer(el.dataset.pid); }
   else if (a === 'name') { await renameMe(); drawProfile(); if (S.pf.view === 'recs') showRecent(); S.redraw?.(); }
   else if (a === 'recs') { S.pf.view = S.pf.view === 'recs' ? null : 'recs'; drawProfile(); if (S.pf.view === 'recs') showRecent(); }
   else if (a === 'rp') { const x = S.pf.list?.[+el.dataset.i]; if (x) { S.pf = null; openReplay(x.gid, S.pid, x.room, x.g, 'recs'); } }
