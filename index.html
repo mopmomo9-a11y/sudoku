@@ -104,6 +104,15 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .av .stb{position:absolute;right:-3px;bottom:-3px;min-width:13px;height:13px;border-radius:7px;font-size:9px;line-height:13px;color:#fff;text-align:center;border:1.5px solid #fff;padding:0 2px}
 .avbtn{overflow:visible}.avbtn .av img{border:0}
 .avsec{margin:10px 0 4px;font-size:13px}
+.stgrow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-bottom:6px}
+.stg{text-align:center;padding:4px 0 3px;border-radius:12px;border:2px solid transparent;opacity:.75}
+.stg img{width:100%;max-width:46px;aspect-ratio:1;border-radius:50%;display:block;margin:0 auto}
+.stg span{display:block;font-size:12px;font-weight:700;margin-top:2px}
+.stg small{display:block;font-size:9.5px;color:var(--mut,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stg.on{opacity:1;border-color:#ffb703;background:rgba(255,183,3,.14);box-shadow:0 0 0 2px rgba(255,183,3,.35),0 0 12px rgba(255,183,3,.75);animation:stgGlow 1.6s ease-in-out infinite}
+.stg.on img{box-shadow:0 0 0 2px #fff,0 0 0 4px #ffb703}
+@keyframes stgGlow{50%{box-shadow:0 0 0 2px rgba(255,183,3,.5),0 0 18px rgba(255,183,3,1)}}
+@media (prefers-reduced-motion:reduce){.stg.on{animation:none}}
 .avbig{width:84px;height:84px;border-radius:50%;object-fit:cover;border:2px solid var(--bd2);background:var(--card);display:block;margin:4px auto 6px}
 .pfmenu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}
 .pfmenu button.on{background:var(--acbg);color:var(--ac);border-color:var(--ac)}
@@ -446,7 +455,7 @@ function renderHome() {
         <span class="muted">${r.online}명</span></div>`).join('') : '<p class="muted">지금 진행 중인 방이 없습니다.</p>';
     const st = Object.entries(H.stats).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 20);
     const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
-      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
+      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, weekStage(r), 28)} ${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
       <div class="card"><div class="row" style="margin-bottom:12px"><span>안녕하세요, <b>${esc(S.name)}</b>님</span></div>
@@ -761,9 +770,13 @@ async function finalize(gid) {
       (!cur || r.totalSec < cur.totalSec) ? { name: r.name, pid: p, room: S.room, gid, totalSec: r.totalSec, pureSec: r.pureSec, puzzle: g.puzzle } : undefined).catch(() => {});
   }
   if (S.solo) return;
-  const add = r => cur => {
+  const NR = Object.keys(results).length;
+  const add = (r, p) => cur => {
     cur = cur || { points: 0, wins: 0, played: 0 };
     cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
+    const pct = NR >= 2 && r.state === 'done' && r.rank > 0 ? (NR - r.rank) / (NR - 1) : 0;
+    cur.sum = Math.round(((cur.sum || 0) + pct) * 1000) / 1000;
+    const av = g.players?.[p]?.av; if (av) cur.av = av;
     return cur;
   };
   const mk = weekKey(), N = Object.keys(results).length;
@@ -776,8 +789,8 @@ async function finalize(gid) {
     }).then(x => { if (p === S.pid && x.committed) S.career = x.snapshot.val(); }).catch(() => {});
   }
   for (const [p, r] of Object.entries(results)) {
-    await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r));
-    await runTransaction(ref(db, `stats/${mk}/${p}`), add(r)).catch(() => {});
+    await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r, p));
+    await runTransaction(ref(db, `stats/${mk}/${p}`), add(r, p)).catch(() => {});
   }
 }
 
@@ -1143,10 +1156,15 @@ const baseURL = (sp, st) => `avatars/base/${sp}-${st}.svg`;
 const okAv = c => !!c && (c === 'g' || (c.startsWith('z:') && BASES.some(([sp]) => 'z:' + sp === c)));
 const myAvCode = () => okAv(S.avatar) ? S.avatar : 'z:cat';
 const publicAv = () => { const c = myAvCode(); return c === 'g' ? 'z:cat' : c; };
-function cumStage(c) {
-  if (!c || !(c.n >= MIN_GAMES)) return DEFAULT_STAGE;
+function cumStage(c, min = MIN_GAMES) {
+  if (!c || !(c.n >= min)) return DEFAULT_STAGE;
   const a = c.sum / c.n;
   return a < .15 ? 1 : a < .3 ? 2 : a < .45 ? 3 : a < .55 ? 4 : a < .7 ? 5 : a < .85 ? 6 : 7;
+}
+const MIN_WEEK = 3;
+function weekStage(r) {
+  if (!r || !(r.played >= MIN_WEEK) || r.sum == null) return DEFAULT_STAGE;
+  return cumStage({ n: r.played, sum: r.sum }, 0);
 }
 function gameStage(r, N) {
   if (!r || N < 2) return null;
@@ -1251,7 +1269,12 @@ function drawProfile() {
 function avatarGrid() {
   const gp = googleInfo()?.photoURL, cur = myAvCode(), st = cumStage(S.career);
   const base = BASES.map(([sp, ko]) => `<button data-pf="pick" data-v="z:${sp}" class="${cur === 'z:' + sp ? 'on' : ''}" title="${ko}"><img src="${baseURL(sp, st)}" alt="${ko}" loading="lazy" style="image-rendering:auto"></button>`).join('');
-  return `<div class="avsec"><b>기본 캐릭터</b> <span class="muted">· 성적에 따라 7단계로 꾸밈이 바뀝니다</span></div><div class="avgrid">${base}</div>
+  const spc = cur.startsWith('z:') ? cur.slice(2) : 'cat', ko = (BASES.find(b => b[0] === spc) || [, '고양이'])[1];
+  const steps = Array.from({ length: 7 }, (_, i) => i + 1).map(n => `<div class="stg ${n === st ? 'on' : ''}">
+      <img src="${baseURL(spc, n)}" alt="${n}단계" loading="lazy"><span>${n}</span><small>${STAGE_NAME[n]}</small></div>`).join('');
+  return `<div class="avsec"><b>${ko}</b> <span class="muted">· 등급별 모습 (내 등급 ${st}단계)</span></div>
+    <div class="stgrow">${steps}</div>
+    <div class="avsec"><b>기본 캐릭터</b> <span class="muted">· 성적에 따라 7단계로 꾸밈이 바뀝니다</span></div><div class="avgrid">${base}</div>
     ${gp ? `<div class="avsec"><b>구글 사진</b> <span class="muted">· 나에게만 보이고, 다른 사람에게는 고양이로 보입니다</span></div><div class="avgrid"><button data-pf="pick" data-v="g" class="${cur === 'g' ? 'on' : ''}"><img src="${esc(gp)}" alt="" referrerpolicy="no-referrer"></button></div>` : ''}`;
 }
 async function pickAvatar(v) {
