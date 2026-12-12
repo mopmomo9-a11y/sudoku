@@ -267,7 +267,7 @@ const curGame = () => S.gameId ? S.games[S.gameId] : null;
 const me = () => curGame()?.players?.[S.pid];
 const online = pid => !!S.roomData?.presence?.[pid]?.online;
 const claimValid = () => { const c = S.roomData?.claim; return c && c.at > now() - 60000 ? c : null; };
-const GRACE = 5 * 60000, IDLE_WARN = 4 * 60000, IDLE_GIVEUP = 5 * 60000, MAX_PLAYERS = 10;
+const GRACE = 5 * 60000, IDLE_WARN = 4 * 60000, IDLE_GIVEUP = 5 * 60000, MAX_PLAYERS = 10, STALE = 6 * 3600000;
 const CROWN = '1f451';
 const weekStart = () => { const d = new Date(now() + 9 * 3600000); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d; };
 const weekKey = () => { const d = weekStart(); return 'w' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
@@ -447,7 +447,7 @@ function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
   const H = { rooms: {}, stats: {} };
   const draw = () => {
-    const live = Object.entries(H.rooms).filter(([, r]) => r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000 && (isAdmin() || (r.group || 'F') === myGroup()))
+    const live = Object.entries(H.rooms).filter(([, r]) => !r.solo && r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000 && (isAdmin() || (r.group || 'F') === myGroup()))
       .sort((a, b) => b[1].online - a[1].online);
     const roomsHTML = live.length ? live.map(([code, r]) => `<div class="rm" data-room="${esc(code)}">
         <div><b>${esc(code)}</b>${isAdmin() ? ` <span class="gtag">${esc(r.group || 'F')}</span>` : ''} <span class="muted">${esc(r.names || '')}</span><br>
@@ -477,7 +477,7 @@ function renderHome() {
       const code = roomCode();
       try {
         if (a === 'make' && !canMakeRoom()) { alert('F 그룹은 방을 만들 수 없습니다.\n관리자에게 그룹 변경을 요청해 주세요.'); return; }
-        const init = { createdAt: serverTimestamp(), group: myGroup() };
+        const init = { createdAt: serverTimestamp(), activeAt: serverTimestamp(), group: myGroup() };
         if (a === 'solo') init.solo = S.pid;
         await update(ref(db, `rooms/${code}`), init);
         location.href = a === 'solo' ? `?room=${code}&setup=1` : '?room=' + code;
@@ -485,24 +485,102 @@ function renderHome() {
     }
   };
   S.redraw = draw;
-  onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); });
+  onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); setTimeout(() => sweepStale(H.rooms), 3000); });
+  setInterval(() => sweepStale(H.rooms), 10 * 60000);
   onValue(ref(db, `stats/${weekKey()}`), s => { H.stats = s.val() || {}; draw(); });
   setInterval(draw, 30000);
   draw();
 }
 
+// ---------- room lifecycle ----------
+function touchRoom() {
+  if (!S.room || S.leaving) return;
+  S.touchAt = Date.now();
+  update(ref(db, `rooms/${S.room}`), { activeAt: serverTimestamp() }).catch(() => {});
+}
+function lastActive(rd) {
+  const seen = Object.values(rd.presence || {}).map(v => v.lastSeen || 0);
+  return Math.max(rd.activeAt || 0, rd.createdAt || 0, ...seen);
+}
+function isStale(rd) {
+  return now() - lastActive(rd) > STALE;  // activeAt is refreshed every 5 min while anyone is in the room
+}
+// end a still-running game without awarding points (abandoned / everyone left)
+async function abandonGame(room, gid) {
+  try {
+    const res = await runTransaction(ref(db, `games/${room}/${gid}/status`), cur => cur === 'playing' ? 'finished' : undefined);
+    if (!res.committed) return;
+    const g = (await get(ref(db, `games/${room}/${gid}`))).val() || {};
+    const ps = g.players || {}, upd = {};
+    for (const [p, v] of Object.entries(ps)) if (v.state === 'playing') { upd[`games/${room}/${gid}/players/${p}/state`] = 'gaveup'; v.state = 'gaveup'; v.endAt = v.lastAt || now(); }
+    if (Object.keys(upd).length) await update(ref(db), upd).catch(() => {});
+    if (!g.results && g.startAt) await set(ref(db, `games/${room}/${gid}/results`), computeResults(g, ps)).catch(() => {});
+  } catch (e) {}
+}
+async function closeRoom(room, rd) {
+  rd = rd || (await get(ref(db, `rooms/${room}`))).val() || {};
+  if (rd.currentGameId) await abandonGame(room, rd.currentGameId);
+  await runTransaction(ref(db, `rooms/${room}/closedAt`), cur => cur || now()).catch(() => {});
+  await remove(ref(db, `roomIndex/${room}`)).catch(() => {});
+}
+async function leaveRoom() {
+  const g = curGame(), p = me();
+  const playing = g && g.status === 'playing' && p?.state === 'playing';
+  if (!confirm(playing ? '퇴장할까요?\n게임 중이라 이번 판은 포기 처리됩니다.' : '방에서 퇴장할까요?')) return;
+  S.leaving = true;
+  try {
+    if (playing) await update(ref(db, `games/${S.room}/${S.gameId}/players/${S.pid}`), { state: 'gaveup', endAt: serverTimestamp() });
+    try { await onDisconnect(S.pRef).cancel(); } catch (e) {}
+    await update(S.pRef, { online: false, left: true, lastSeen: serverTimestamp() });
+    const pres = (await get(ref(db, `rooms/${S.room}/presence`))).val() || {};
+    const others = Object.entries(pres).filter(([pid, v]) => pid !== S.pid && v.online && !v.left);
+    if (S.solo || !others.length) await closeRoom(S.room);
+    else if (playing && g) {  // others remain: let the game end normally if I was the last player
+      const fresh = (await get(ref(db, `games/${S.room}/${S.gameId}`))).val();
+      if (fresh && fresh.status === 'playing' && !Object.values(fresh.players || {}).some(v => v.state === 'playing')) {
+        const res = await runTransaction(ref(db, `games/${S.room}/${S.gameId}/status`), cur => cur === 'playing' ? 'finished' : undefined);
+        if (res.committed) await finalize(S.gameId);
+      }
+    }
+  } catch (e) {}
+  location.href = location.pathname;
+}
+function goneNotice(title, msg) {
+  S.leaving = true;
+  let n = 5;
+  $app.innerHTML = `<h1>스도쿠 대전</h1><div class="card" style="text-align:center;padding:28px 16px">
+    <p style="font-size:18px;margin:0 0 6px"><b>${esc(title)}</b></p><p class="muted" style="margin:0 0 18px">${esc(msg)}</p>
+    <div id="goneN" style="font-size:44px;font-weight:800;line-height:1">${n}</div>
+    <p class="muted" style="margin:6px 0 16px">초 뒤 첫 화면으로 이동합니다</p>
+    <button class="pri" onclick="location.href=location.pathname">지금 이동</button></div>`;
+  const t = setInterval(() => {
+    n--; const el = document.getElementById('goneN'); if (el) el.textContent = Math.max(n, 0);
+    if (n <= 0) { clearInterval(t); location.href = location.pathname; }
+  }, 1000);
+}
+async function sweepStale(rooms) {
+  if (S.sweeping || Date.now() - (S.sweptAt || 0) < 60000) return;
+  S.sweeping = true; S.sweptAt = Date.now();
+  const stale = Object.entries(rooms || {}).filter(([, r]) => now() - (r.updatedAt || 0) > STALE).slice(0, 20);
+  for (const [code] of stale) {
+    try {
+      const rd = (await get(ref(db, `rooms/${code}`))).val();
+      if (!rd) { await remove(ref(db, `roomIndex/${code}`)).catch(() => {}); continue; }
+      if (rd.closedAt || isStale(rd)) await closeRoom(code, rd);
+      else await update(ref(db, `roomIndex/${code}`), { updatedAt: lastActive(rd) }).catch(() => {});
+    } catch (e) {}
+  }
+  S.sweeping = false;
+}
+
 // ---------- room ----------
 async function enterRoom() {
   try {
-    const c = await get(ref(db, `rooms/${S.room}/createdAt`));
-    if (!c.exists()) {
-      if (!canMakeRoom()) {
-        $app.innerHTML = `<h1>스도쿠 대전</h1><div class="card"><p><b>없는 방입니다.</b></p><p class="muted">F 그룹은 새 방을 만들 수 없습니다. 방 링크를 다시 확인해 주세요.</p><button class="pri" onclick="location.href=location.pathname">첫 화면으로</button></div>`;
-        return;
-      }
-      await update(ref(db, `rooms/${S.room}`), { createdAt: serverTimestamp(), group: myGroup() });
-    }
-    S.solo = (await get(ref(db, `rooms/${S.room}/solo`))).val() || null;
+    const rd = (await get(ref(db, `rooms/${S.room}`))).val();
+    if (!rd || !rd.createdAt) return goneNotice('없는 방입니다', '방 주소를 다시 확인해 주세요.');
+    if (rd.closedAt) return goneNotice('종료된 방입니다', '모두 퇴장했거나 오랫동안 활동이 없어 정리된 방입니다.');
+    if (isStale(rd)) { await closeRoom(S.room, rd); return goneNotice('종료된 방입니다', '6시간 넘게 활동이 없어 정리된 방입니다.'); }
+    S.solo = rd.solo || null;
     if (S.solo && S.solo !== S.pid) {
       $app.innerHTML = `<h1>스도쿠 대전</h1><div class="card"><p><b>혼자 하기 방입니다.</b></p><p class="muted">다른 사람은 들어갈 수 없습니다.</p><button class="pri" onclick="location.href=location.pathname">첫 화면으로</button></div>`;
       return;
@@ -520,11 +598,16 @@ async function enterRoom() {
 
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
   const pRef = ref(db, `rooms/${S.room}/presence/${S.pid}`);
+  S.pRef = pRef;
   onValue(ref(db, '.info/connected'), s => {
+    S.connected = !!s.val();
     if (!s.val()) return;
+    S.connectedAt = Date.now();
+    if (S.leaving) return;
     onDisconnect(pRef).update({ online: false, lastSeen: serverTimestamp() }).then(() =>
-      update(pRef, { name: S.name, online: true, lastSeen: serverTimestamp() }));
+      update(pRef, { name: S.name, online: true, left: null, lastSeen: serverTimestamp() }));
   });
+  touchRoom();
   onValue(ref(db, `rooms/${S.room}`), s => { S.roomData = s.val() || {}; onData(); });
   onValue(ref(db, `games/${S.room}`), s => { S.games = s.val() || {}; onData(); });
   onChildAdded(query(ref(db, `attacks/${S.room}`), orderByChild('at'), startAt(Date.now() + S.offset - 3000)), s => receiveAttack(s.val()));
@@ -540,6 +623,8 @@ async function enterRoom() {
 
 function onData() {
   if (!S.roomData) return;
+  if (S.roomData.closedAt && !S.leaving) { S.leaving = true; goneNotice('종료된 방입니다', '방이 정리됐습니다.'); return; }
+  if (S.leaving) return;
   const gid = S.roomData.currentGameId || null;
   if (gid !== S.gameId) {
     const initial = S.gameId === undefined;
@@ -569,11 +654,12 @@ async function joinGame(gid, joinAt) {
 }
 
 function updateIndex(force) {
-  if (S.solo || !S.roomData) return;
+  if (!S.roomData || S.leaving) return;
   const on = Object.values(S.roomData.presence || {}).filter(v => v.online);
   const g = curGame(), playing = g && g.status === 'playing';
   const v = { online: on.length, names: on.map(x => x.name).slice(0, 5).join(', '), status: playing ? 'playing' : 'waiting',
     difficulty: playing ? g.settings.difficulty : '', startAt: playing ? g.startAt : 0, group: S.roomData.group || 'F' };
+  if (S.solo) v.solo = true;  // hidden from the list, kept only so stale rooms can be swept
   const sig = JSON.stringify(v);
   if (!force && sig === S.idxSig && Date.now() - S.idxAt < 60000) return;
   S.idxSig = sig; S.idxAt = Date.now();
@@ -593,6 +679,7 @@ function lastPlayer(g) {
 }
 function stillActive(g, pid, v) {
   if (v.state !== 'playing') return false;
+  if (pid === S.pid) return true;  // never judge myself as disconnected (idle rule handled in maintain)
   const lp = lastPlayer(g);
   if (lp && lp.pid === pid && lp.idle >= IDLE_GIVEUP + 15000) return false;
   if (online(pid)) return true;
@@ -742,7 +829,8 @@ function rankAlert(g) {
 // ---------- end of game ----------
 async function checkEnd(gid, g) {
   const ps = g.players || {}, ids = Object.keys(ps);
-  if (!ids.length || S.ending[gid]) return;
+  if (!ids.length || S.ending[gid] || S.leaving) return;
+  if (!S.connected || Date.now() - (S.connectedAt || 0) < 4000) return;  // wait until presence is fresh after (re)connect
   if (ids.some(p => stillActive(g, p, ps[p]))) return;
   S.ending[gid] = true;
   try {
@@ -752,6 +840,7 @@ async function checkEnd(gid, g) {
 }
 
 async function finalize(gid) {
+  touchRoom();
   const g = (await get(ref(db, `games/${S.room}/${gid}`))).val();
   const ps = g.players || {}, upd = {};
   for (const [p, v] of Object.entries(ps)) {
@@ -869,6 +958,7 @@ async function claimNew(keepSetup) {
 }
 
 async function startGame(opts = {}) {
+  touchRoom();
   const st = Object.assign({}, S.setup);
   if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
   if (S.solo) {
@@ -942,7 +1032,7 @@ function playersHTML(g) {
 function header() {
   S.redraw = render;
   return `<div class="top" style="gap:8px"><div style="flex:1;min-width:0"><a href="${location.pathname}" style="color:inherit;text-decoration:none">◀</a> <b>${S.solo ? '혼자 하기' : '방 ' + esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
-    <div style="white-space:nowrap">${S.solo ? '' : '<button class="sm" data-act="copy">링크 복사</button>'}</div>${avBtn()}</div>`;
+    <div style="white-space:nowrap">${S.solo ? '' : '<button class="sm" data-act="copy">링크 복사</button> '}<button class="sm" data-act="leave">퇴장</button></div>${avBtn()}</div>`;
 }
 
 function viewPlay(g, p) {
@@ -1078,7 +1168,8 @@ function tick() {
   const eb = document.getElementById('emobar');
   if (eb) eb.classList.toggle('cool', Date.now() - S.emoAt < emoCool());
   document.querySelectorAll('.grace').forEach(x => { const left = GRACE - (now() - +x.dataset.ls); x.textContent = left > 0 ? '연결 끊김 ' + fmt(left / 1000) : '연결 끊김'; });
-  if (Date.now() - S.lastMaint > 1000) { S.lastMaint = Date.now(); maintain(); if (Date.now() - S.idxAt > 60000) updateIndex(true); }
+  if (S.leaving) return;
+  if (Date.now() - S.lastMaint > 1000) { S.lastMaint = Date.now(); maintain(); if (Date.now() - S.idxAt > 60000) updateIndex(true); if (Date.now() - (S.touchAt || 0) > 5 * 60000) touchRoom(); }
   const g = curGame(), p = me();
   if (!g) return;
   const el = document.getElementById('elapsed');
@@ -1117,6 +1208,7 @@ $app.addEventListener('click', e => {
   if (a === 'cell') tapCell(+el.dataset.i);
   else if (a === 'num') tapNum(+el.dataset.n);
   else if (a === 'giveup') { if (confirm('포기할까요? 이번 판은 순위와 점수가 없습니다.')) giveUp(false); }
+  else if (a === 'leave') leaveRoom();
   else if (a === 'copy') { navigator.clipboard?.writeText(roomLink()).then(() => toast('링크를 복사했습니다'), () => prompt('링크를 복사하세요', roomLink())); }
   else if (a === 'google') { S.onGoogle = render; linkGoogle(); }
   else if (a === 'spect') { S.spect = el.dataset.pid; render(); }
