@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>스도쿠 대전</title>
 <style>
-:root{color-scheme:light;--bg:#f5f4f1;--card:#fff;--tx:#2a2927;--tx2:#6e6c66;--bd:#dad8d2;--bd2:#77756f;--ac:#2b3a55;--acbg:#e8ecf3;--same:#d3dae6;--peer:#efeeea;--dg:#c0392b;--dgbg:#f8e5e2;--ok:#4a4945;--btn:#2b3a55;--onbtn:#fff}
+:root{color-scheme:light;--bg:#f5f4f1;--card:#fff;--tx:#2a2927;--tx2:#6e6c66;--bd:#dad8d2;--bd2:#77756f;--ac:#2b3a55;--acbg:#e8ecf3;--same:#d3dae6;--peer:#efeeea;--dg:#c0392b;--dgbg:#f8e5e2;--ok:#4a4945;--btn:#2b3a55;--onbtn:#fff;--tm:#3e8e7e;--tmbg:#ddf0ea;--tmtx:#1e5c50}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;-webkit-tap-highlight-color:transparent}
 #app{max-width:480px;margin:0 auto;padding:12px 12px 40px}
@@ -36,6 +36,7 @@ label{display:block;font-size:13px;color:var(--tx2);margin:10px 0 4px}
 .cell.g{font-weight:700}.cell.u{color:var(--ac)}
 .cell.peer{background:var(--peer)}.cell.same{background:var(--same)}
 .cell.wrong{background:var(--dgbg);color:var(--dg)}
+.cell.sh{box-shadow:inset 0 0 0 2px var(--tm)}.cell.sf{background:var(--tmbg);color:var(--tmtx)}
 .cell.sel{box-shadow:inset 0 0 0 2px var(--ac)}
 .padwrap{position:relative;margin:12px 0}
 .pad{display:grid;grid-template-columns:repeat(9,1fr);gap:4px}
@@ -294,10 +295,21 @@ const SD = (() => {
     best = best || once(level);
     return { puzzle: toStr(best.p), solution: toStr(best.full) };
   }
+  // team mode: carve another puzzle with the same solution (different clue pattern)
+  function carve(full, level) {
+    const [target, simple] = LV[level] || LV.normal, p = full.slice();
+    let clues = 81;
+    for (const i of shuffle([...Array(81).keys()])) {
+      if (clues <= target) break;
+      const t = p[i]; p[i] = 0;
+      if (solve(p, 2).count !== 1 || (simple && !singles(p))) p[i] = t; else clues--;
+    }
+    return toStr(p);
+  }
   const toStr = a => a.map(v => v || '.').join('');
   const fromStr = s => s.split('').map(c => c === '.' ? 0 : +c);
   const solveStr = s => toStr(solve(fromStr(s), 2).solution);
-  return { solve, generate, toStr, fromStr, solveStr, ROW, COL, BOX };
+  return { solve, generate, carve, shuffle, toStr, fromStr, solveStr, ROW, COL, BOX };
 })();
 // ===== SUDOKU END =====
 
@@ -320,7 +332,7 @@ const S = {
   roomData: null, games: {}, gameId: undefined,
   sol: null, solStr: '', solFor: null,
   sel: null, sticky: null, spect: null, choice: null, autoJoin: null,
-  tab: 'this', viewGameId: null, emoAt: 0, recs: {}, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), setup: null, ending: {}, offset: 0, rp: null
+  tab: 'this', viewGameId: null, emoAt: 0, recs: {}, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), tPend: new Set(), tCompWant: 0, setup: null, ending: {}, offset: 0, rp: null
 };
 // in a local solo game the clock stops while the app is in the background, so only active time counts
 const now = () => Date.now() + S.offset - (S.local ? S.pauseTot + (S.hidAt ? Date.now() - S.hidAt : 0) : 0);
@@ -341,6 +353,54 @@ const weekLabel = () => { const a = weekStart(), b = new Date(a.getTime() + 6 * 
 const lastSeen = pid => S.roomData?.presence?.[pid]?.lastSeen || 0;
 const ATK = { fog: '🌫️ 안개', shake: '🫨 흔들기', pad: '🔀 패드 섞기', ink: '🖌️ 먹물' };
 const givensOf = g => g.puzzle.replace(/\./g, '').length;
+// ---------- team mode ----------
+// Everyone shares one solution but gets a personal clue pattern (g.puz). Marked cells (g.shared) solved by a
+// teammate are copied to the whole team (g.tfill/{team}/{cell} = solver). Teams stay secret until you finish.
+const isTeam = g => !!g?.settings?.team;
+const puzOf = (g, v) => v?.puz || g.puzzle;
+const teamOf = (g, pid) => g?.teams?.[pid] ?? null;
+// hints received = cells copied from teammates + compensation hints
+function teamRecv(g, pid) {
+  const v = g.players?.[pid]; if (!v) return 0;
+  const tf = g.tfill?.[teamOf(g, pid)] || {};
+  return Object.values(tf).filter(by => by !== pid).length + (v.comp || 0);
+}
+// a team wins once every member who is still in the game has finished
+function teamWinner(g) {
+  const ps = g.players || {}, by = {};
+  for (const [pid, v] of Object.entries(ps)) { const t = teamOf(g, pid); if (t != null) (by[t] = by[t] || []).push([pid, v]); }
+  let best = null, bestAt = Infinity;
+  for (const [t, mem] of Object.entries(by)) {
+    if (!mem.some(([, v]) => v.state === 'done')) continue;
+    if (!mem.every(([pid, v]) => v.state === 'done' || v.state === 'gaveup' || !stillActive(g, pid, v))) continue;
+    const at = Math.max(...mem.filter(([, v]) => v.state === 'done').map(([, v]) => v.endAt || 0));
+    if (at < bestAt) { bestAt = at; best = +t; }
+  }
+  return best;
+}
+function teamSync() {
+  const g = curGame(), p = me();
+  if (!isTeam(g) || g.status !== 'playing' || !p || p.state !== 'playing' || now() < g.startAt || !S.solStr) return;
+  const t = teamOf(g, S.pid); if (t == null) return;
+  const tf = g.tfill?.[t] || {}, sh = Object.values(g.shared || {}), b = p.board.split(''), add = [];
+  for (const [c, by] of Object.entries(tf)) if (by !== S.pid && b[+c] !== S.solStr[+c] && !S.tPend.has(+c)) add.push(+c);
+  let comp = p.comp || 0, cf = p.cf || '';
+  if (!add.length && comp >= S.tCompWant) {
+    const others = Object.entries(g.players || {}).filter(([q, v]) => teamOf(g, q) != null && teamOf(g, q) !== t && v.state !== 'gaveup');
+    if (others.length && teamRecv(g, S.pid) < Math.min(...others.map(([q]) => teamRecv(g, q)))) {
+      const free = sh.filter(c => b[c] !== S.solStr[c] && !(c in tf) && !S.tPend.has(c));
+      if (free.length) { const c = free[(Math.random() * free.length) | 0]; add.push(c); comp++; cf = cf ? cf + ',' + c : String(c); S.tCompWant = comp; }
+    }
+  }
+  if (!add.length) return;
+  for (const c of add) {
+    b[c] = S.solStr[c]; S.tPend.add(c);
+    push(ref(db, `moves/${S.room}/${S.gameId}/${S.pid}`), { t: r1((now() - g.startAt) / 1000), c, v: +S.solStr[c], auto: 'team' }).catch(() => {});
+  }
+  const bs = b.join(''), upd = { board: bs, filled: b.filter(x => x !== '.').length, comp, cf, lastAt: serverTimestamp() };
+  if (bs === S.solStr) { upd.state = 'done'; upd.endAt = serverTimestamp(); S.sel = null; S.sticky = null; }
+  update(ref(db, `games/${S.room}/${S.gameId}/players/${S.pid}`), upd).catch(() => {});
+}
 // personal start: late joiners are timed from when they joined
 function zeroOf(g, v, sol) {
   if (v?.touched || v?.mistakes) return false;  // any input, even if erased later, counts as taking part
@@ -351,14 +411,15 @@ function zeroOf(g, v, sol) {
 function t0Of(g, v) { return Math.max(g.startAt || 0, v?.joinAt || g.startAt || 0); }
 // late join is open until someone finishes or fills half of the empty cells; never in attack mode
 function canLateJoin(g) {
-  if (g.settings.attack) return false;
+  if (g.settings.attack || isTeam(g)) return false;
   const ps = Object.values(g.players || {}), empties = 81 - givensOf(g);
   return !ps.some(v => v.state === 'done' || progressOf(g, v) >= empties / 2);
 }
 function progressOf(g, v) {
   if (!v?.board) return 0;
   let n = 0;
-  for (let k = 0; k < 81; k++) if (g.puzzle[k] === '.' && v.board[k] !== '.' && (g.settings.reveal === 'hidden' || v.board[k] === S.solStr[k])) n++;
+  const pz = puzOf(g, v);
+  for (let k = 0; k < 81; k++) if (pz[k] === '.' && v.board[k] !== '.' && (g.settings.reveal === 'hidden' || v.board[k] === S.solStr[k])) n++;
   return n;
 }
 const roomLink = () => location.origin + location.pathname + '?room=' + S.room;
@@ -721,17 +782,18 @@ function onData() {
   if (S.leaving) return;
   const gid = S.roomData.currentGameId || null;
   if (gid !== S.gameId) {
-    S.gameId = gid; S.pendingErase.clear(); S.token = null; S.fxs = {}; S.rankSig = ''; S.rankAt = 0; S.ghost = null; S.sel = null; S.sticky = null; S.spect = null; S.choice = null; S.viewGameId = null;
+    S.gameId = gid; S.pendingErase.clear(); S.tPend.clear(); S.tCompWant = 0; S.token = null; S.fxs = {}; S.rankSig = ''; S.rankAt = 0; S.ghost = null; S.sel = null; S.sticky = null; S.spect = null; S.choice = null; S.viewGameId = null;
     if (gid) S.autoJoin = gid;  // entering mid-game joins automatically while late join is open
   }
   const g = curGame();
-  if (g && S.solFor !== S.gameId) { S.solStr = SD.solveStr(g.puzzle); S.sol = SD.fromStr(S.solStr); S.solFor = S.gameId; }
+  if (g && S.solFor !== S.gameId) { S.solStr = g.sol || SD.solveStr(g.puzzle); S.sol = SD.fromStr(S.solStr); S.solFor = S.gameId; }
   if (g && S.autoJoin === S.gameId) {
     S.autoJoin = null;
-    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt && Object.keys(g.players || {}).length < MAX_PLAYERS && (g.settings.attack ? now() < g.startAt : canLateJoin(g))) joinGame(S.gameId, Math.max(g.startAt, Math.round(now())));
+    if (g.status === 'playing' && !g.players?.[S.pid] && g.startAt && Object.keys(g.players || {}).length < MAX_PLAYERS && (isTeam(g) ? teamOf(g, S.pid) != null : g.settings.attack ? now() < g.startAt : canLateJoin(g))) joinGame(S.gameId, Math.max(g.startAt, Math.round(now())));
   }
   if (g && g.status === 'playing') checkEnd(S.gameId, g);
   scheduleWrongErase();
+  teamSync();
   if (g?.ghost && (!S.ghost || S.ghost.gid !== S.gameId)) loadGhost(S.gameId, g);
   updateIndex();
   render();
@@ -739,11 +801,12 @@ function onData() {
 
 async function joinGame(gid, joinAt) {
   const g = S.games[gid];
-  await set(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), {
-    name: S.name, board: g.puzzle, filled: g.puzzle.replace(/\./g, '').length,
+  const pz = isTeam(g) ? g.puz?.[S.pid] || g.puzzle : g.puzzle;
+  await set(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), Object.assign(isTeam(g) ? { puz: pz, comp: 0 } : {}, {
+    name: S.name, board: pz, filled: pz.replace(/\./g, '').length,
     mistakes: 0, penaltySec: 0, lockUntil: 0, state: 'playing', joinAt, lastAt: joinAt,
     av: publicAv(), cs: cumStage(S.career)
-  });
+  }));
 }
 
 function updateIndex(force) {
@@ -804,7 +867,7 @@ function scheduleWrongErase() {
   if (!g || !p || p.state !== 'playing' || g.settings.reveal !== 'instant') return;
   for (let k = 0; k < 81; k++) {
     const ch = p.board[k];
-    if (ch === '.' || g.puzzle[k] !== '.' || ch === S.solStr[k] || S.pendingErase.has(k)) continue;
+    if (ch === '.' || puzOf(g, p)[k] !== '.' || ch === S.solStr[k] || S.pendingErase.has(k)) continue;
     S.pendingErase.add(k);
     const gid = S.gameId;
     setTimeout(() => { S.pendingErase.delete(k); eraseWrong(gid, k, ch); }, 1500);
@@ -924,10 +987,14 @@ async function checkEnd(gid, g) {
   const ps = g.players || {}, ids = Object.keys(ps);
   if (!ids.length || S.ending[gid] || S.leaving) return;
   if (!S.local && (!S.connected || Date.now() - (S.connectedAt || 0) < 4000)) return;  // wait until presence is fresh after (re)connect
+  if (isTeam(g)) {
+    if (teamWinner(g) == null && ids.some(p => stillActive(g, p, ps[p]))) return;
+  } else {
   const act = ids.filter(p => stillActive(g, p, ps[p]));
   // everyone else is finished and the only ones left solved nothing → end now, they become spectators
   const zeroLeft = act.length && act.length < ids.length && act.every(p => zeroOf(g, ps[p], S.solStr));
   if (act.length && !zeroLeft) return;
+  }
   S.ending[gid] = true;
   try {
     const res = await runTransaction(ref(db, `games/${S.room}/${gid}/status`), cur => cur === 'playing' ? 'finished' : undefined);
@@ -977,6 +1044,7 @@ async function finalize(gid) {
   touchRoom();
   const g = (await get(ref(db, `games/${S.room}/${gid}`))).val();
   const ps = g.players || {}, upd = {};
+  const quit = new Set(Object.entries(ps).filter(([p, v]) => v.state === 'gaveup' || (v.state === 'playing' && !stillActive(g, p, v))).map(([p]) => p));
   for (const [p, v] of Object.entries(ps)) {
     if (v.state === 'playing') {
       upd[`games/${S.room}/${gid}/players/${p}/state`] = 'gaveup';
@@ -985,10 +1053,10 @@ async function finalize(gid) {
     }
   }
   if (Object.keys(upd).length) await update(ref(db), upd);
-  const results = computeResults(g, ps);
+  const results = isTeam(g) ? computeTeamResults(g, ps, quit) : computeResults(g, ps);
   await set(ref(db, `games/${S.room}/${gid}/results`), results);
   if (S.local) { queueUpload(gid, results); return; }
-  for (const [p, r] of Object.entries(results)) {
+  if (!isTeam(g)) for (const [p, r] of Object.entries(results)) {  // team games don't set records
     if (r.state !== 'done' || !(r.totalSec > 0)) continue;
     await runTransaction(ref(db, `records/${g.settings.difficulty}`), cur =>
       (!cur || r.totalSec < cur.totalSec) ? { name: r.name, pid: p, room: S.room, gid, totalSec: r.totalSec, pureSec: r.pureSec, puzzle: g.puzzle } : undefined).catch(() => {});
@@ -997,14 +1065,16 @@ async function finalize(gid) {
   const NR = Object.keys(results).length;
   const add = (r, p) => cur => {
     cur = cur || { points: 0, wins: 0, played: 0 };
-    cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.played += 1;
+    cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0;
+    if (isTeam(g)) { const av = g.players?.[p]?.av; if (av) cur.av = av; return cur; }  // team games: points only, no stage
+    cur.played += 1;
     const pct = NR >= 2 && r.state === 'done' && r.rank > 0 ? (NR - r.rank) / (NR - 1) : 0;
     cur.sum = Math.round(((cur.sum || 0) + pct) * 1000) / 1000;
     const av = g.players?.[p]?.av; if (av) cur.av = av;
     return cur;
   };
   const mk = weekKey(), N = Object.keys(results).length;
-  if (N >= 2) for (const [p, r] of Object.entries(results)) {
+  if (N >= 2 && !isTeam(g)) for (const [p, r] of Object.entries(results)) {
     const pct = r.state === 'done' && r.rank > 0 ? (N - r.rank) / (N - 1) : 0;
     await runTransaction(ref(db, `career/${p}`), cur => {
       cur = cur || { n: 0, sum: 0 };
@@ -1016,6 +1086,27 @@ async function finalize(gid) {
     await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r, p));
     await runTransaction(ref(db, `stats/${mk}/${p}`), add(r, p)).catch(() => {});
   }
+}
+
+function computeTeamResults(g, ps, quit) {
+  const by = {}, sol = g.sol || SD.solveStr(g.puzzle);
+  for (const [pid, v] of Object.entries(ps)) { const t = teamOf(g, pid); if (t != null) (by[t] = by[t] || []).push([pid, v]); }
+  const prog = v => { const pz = puzOf(g, v); let e = 0, n = 0; for (let k = 0; k < 81; k++) if (pz[k] === '.') { e++; if (v.board?.[k] === sol[k]) n++; } return e ? n / e : 1; };
+  const tl = Object.entries(by).map(([t, mem]) => {
+    const won = mem.some(([, v]) => v.state === 'done') && mem.every(([pid, v]) => v.state === 'done' || quit.has(pid));
+    const fin = won ? Math.max(...mem.filter(([, v]) => v.state === 'done').map(([, v]) => v.endAt || 0)) : 0;
+    return { t: +t, mem, won, fin, pr: mem.reduce((a, [, v]) => a + prog(v), 0) / mem.length };
+  });
+  tl.sort((a, b) => (b.won - a.won) || (a.won ? a.fin - b.fin : b.pr - a.pr));
+  const pts = pointsTable(tl.length), out = {};
+  tl.forEach((x, i) => {
+    for (const [pid, v] of x.mem) out[pid] = {
+      name: v.name, team: x.t, rank: i + 1, state: v.state === 'done' ? 'done' : quit.has(pid) ? 'gaveup' : 'unfinished',
+      prog: Math.round(prog(v) * 100), teamProg: Math.round(x.pr * 100), won: x.won,
+      totalSec: x.won ? r1((x.fin - g.startAt) / 1000) : 0, pureSec: 0, mistakes: v.mistakes || 0, penaltySec: 0, points: pts[i] || 0
+    };
+  });
+  return out;
 }
 
 function computeResults(g, ps) {
@@ -1039,7 +1130,7 @@ function computeResults(g, ps) {
 // ---------- play ----------
 async function place(i, n) {
   const g = curGame(), p = me(), gid = S.gameId;
-  if (!g || !p || p.state !== 'playing' || g.puzzle[i] !== '.') return;
+  if (!g || !p || p.state !== 'playing' || puzOf(g, p)[i] !== '.') return;
   if (p.lockUntil && now() < p.lockUntil) return;
   if (now() < g.startAt) return;
   if (g.settings.reveal === 'instant' && p.board[i] === S.solStr[i]) return; // 맞춘 칸은 잠금
@@ -1068,6 +1159,10 @@ async function place(i, n) {
   }
   push(ref(db, `moves/${S.room}/${gid}/${S.pid}`), { t: r1((now() - g.startAt) / 1000), c: i, v });
   update(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), upd).catch(e => toast('저장 실패'));
+  if (isTeam(g) && v && v === S.sol[i] && Object.values(g.shared || {}).includes(i)) {  // first solver shares it with the team
+    const t = teamOf(g, S.pid);
+    if (t != null && !g.tfill?.[t]?.[i]) set(ref(db, `games/${S.room}/${gid}/tfill/${t}/${i}`), S.pid).catch(() => {});
+  }
 }
 
 function tapCell(i) {
@@ -1091,7 +1186,7 @@ async function claimNew(keepSetup) {
     if (keepSetup) return;
     const last = Object.values(S.games).sort((a, b) => (b.startAt || 0) - (a.startAt || 0))[0];
     let lastDiff = null; try { lastDiff = localStorage.getItem('sudoku_last_diff'); } catch (e) {}
-    S.setup = Object.assign({ difficulty: LEVEL[lastDiff] ? lastDiff : 'normal', reveal: 'instant', timePenalty: true, inputLock: false }, last?.settings || {}, { ghost: false });
+    S.setup = Object.assign({ difficulty: LEVEL[lastDiff] ? lastDiff : 'normal', reveal: 'instant', timePenalty: true, inputLock: false, team: 0 }, last?.settings || {}, { ghost: false });
     render();
   } catch (e) { toast('실패: ' + e.message); }
 }
@@ -1100,6 +1195,7 @@ async function startGame(opts = {}) {
   touchRoom();
   const st = Object.assign({}, S.setup);
   try { localStorage.setItem('sudoku_last_diff', st.difficulty); } catch (e) {}  // new rooms start at the last difficulty played
+  if (Number(st.team) >= 2) st.reveal = 'instant';
   if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
   if (S.solo) {
     st.attack = false; st.rankAlert = false;
@@ -1109,10 +1205,29 @@ async function startGame(opts = {}) {
   const btn = document.getElementById('startBtn'); if (btn) { btn.disabled = true; btn.textContent = '퍼즐 만드는 중…'; }
   await new Promise(r => setTimeout(r, 30));
   try {
-    const puzzle = opts.puzzle || SD.generate(st.difficulty).puzzle;
+    let gdata;
+    if (!S.solo && Number(st.team) >= 2) {
+      st.team = Number(st.team); st.reveal = 'instant'; st.attack = false; st.rankAlert = false;
+      let ids = Object.entries(S.roomData.presence || {}).filter(([, v]) => v.online && !v.left).map(([pid]) => pid);
+      if (!ids.includes(S.pid)) ids.unshift(S.pid);
+      ids = ids.slice(0, MAX_PLAYERS);
+      if (ids.length < st.team) { toast(`팀이 ${st.team}개면 ${st.team}명 이상 있어야 해요`); render(); return; }
+      const gen = SD.generate(st.difficulty), full = SD.fromStr(gen.solution);
+      const teams = {}, puz = {};
+      SD.shuffle(ids.slice()).forEach((pid, i) => { teams[pid] = i % st.team + 1; });
+      for (const pid of ids) puz[pid] = SD.carve(full, st.difficulty);
+      // shared cells: empty for everyone, spread over the boxes (at most 2 per box first), up to 12
+      const common = [...Array(81).keys()].filter(k => ids.every(pid => puz[pid][k] === '.'));
+      const shared = [], perBox = Array(9).fill(0);
+      for (const lim of [2, 9]) for (const k of SD.shuffle(common.slice())) {
+        if (shared.length >= 12) break;
+        if (!shared.includes(k) && perBox[SD.BOX(k)] < lim) { shared.push(k); perBox[SD.BOX(k)]++; }
+      }
+      gdata = { puzzle: gen.puzzle, sol: gen.solution, teams, puz, shared: shared.sort((a, b) => a - b) };
+    } else { st.team = 0; gdata = { puzzle: opts.puzzle || SD.generate(st.difficulty).puzzle }; }
     const gid = push(ref(db, `games/${S.room}`)).key;
     const startAt = Math.round(now()) + 4000;
-    const gdata = { host: S.pid, settings: st, puzzle, startAt, status: 'playing' };
+    Object.assign(gdata, { host: S.pid, settings: st, startAt, status: 'playing' });
     if (opts.ghost) gdata.ghost = opts.ghost;
     await set(ref(db, `games/${S.room}/${gid}`), gdata);
     S.games[gid] = gdata;
@@ -1135,6 +1250,7 @@ function boardHTML(bs, puzzle, o = {}) {
       if (sel != null && i !== sel && (SD.ROW(sel) === r || SD.COL(sel) === c || SD.BOX(sel) === b)) cl.push('peer');
       if (hi && ch === String(hi)) cl.push('same');
       if (!given && ch !== '.' && o.sol && ch !== o.sol[i]) cl.push('wrong');
+      if (o.sh && o.sh.has(i)) cl.push(o.sf && o.sf.has(i) ? 'sf' : 'sh');
       if (i === sel) cl.push('sel');
       h += `<div class="${cl.join(' ')}" ${o.click ? `data-act="cell" data-i="${i}"` : ''}>${ch === '.' ? '' : ch}</div>`;
     }
@@ -1144,6 +1260,7 @@ function boardHTML(bs, puzzle, o = {}) {
 }
 
 function leaderOf(g) {
+  if (isTeam(g)) return null;
   if (g.status === 'finished') return Object.entries(g.results || {}).find(([, r]) => r.rank === 1)?.[0] || null;
   if (g.settings.reveal === 'hidden') return null;
   const done = Object.entries(g.players || {}).filter(([, v]) => v.state === 'done');
@@ -1187,6 +1304,13 @@ function viewPlay(g, p) {
   let extra = '';
   if (g.ghost) extra += `<div class="ghost"><div class="gb"><span style="width:64px">👻 ${esc(g.ghost.name)}</span><div class="bar g"><div id="ghBar" style="width:0%"></div></div><span id="ghN" style="width:44px;text-align:right"></span></div>
     <div class="gb"><span style="width:64px">나</span><div class="bar"><div id="meBar" style="width:0%"></div></div><span id="meN" style="width:44px;text-align:right"></span></div></div>`;
+  let bo = {};
+  if (isTeam(g)) {
+    const t = teamOf(g, S.pid), tf = g.tfill?.[t] || {}, sh = Object.values(g.shared || {});
+    const sf = new Set([...Object.entries(tf).filter(([, by]) => by !== S.pid).map(([c]) => +c), ...String(p.cf || '').split(',').filter(Boolean).map(Number)]);
+    bo = { sh: new Set(sh), sf };
+    extra += `<div class="atk"><span>팀전 · ${g.settings.team}팀 · 내 팀은 완성하면 공개</span><span>공유 칸 ${sh.filter(c => p.board[c] === S.solStr[c]).length}/${sh.length}</span></div>`;
+  }
   if (g.settings.attack) {
     const ahead = S.token ? aheadOf(g).length : 0;
     extra += `<div class="atk"><span>방해권: ${S.token ? ATK[S.token] : '없음 (줄·묶음 완성 시 획득)'}</span>${S.token ? (ahead ? `<button class="sm pri" data-act="attack">${ahead}명에게 보내기</button>` : '<span class="muted">추월당하면 사용 가능</span>') : ''}</div>`;
@@ -1195,7 +1319,7 @@ function viewPlay(g, p) {
       <div><span class="muted">${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span> <button class="sm danger" data-act="giveup">포기</button></div></div>
     <div class="idle" id="idle"></div>${extra}
     <div class="playarea">
-    ${boardHTML(p.board, g.puzzle, { sel: S.sel, hi, sol: instant ? S.solStr : null, click: true, fx: true })}
+    ${boardHTML(p.board, puzOf(g, p), Object.assign({ sel: S.sel, hi, sol: instant ? S.solStr : null, click: true, fx: true }, bo))}
     <div class="padwrap"><div class="pad">${pad}</div><div class="lock" id="lock" style="display:none"></div></div>
     <div class="cd" id="cd"><b id="cdN"></b><span>${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span></div></div>
     ${playersHTML(g)}`;
@@ -1206,7 +1330,12 @@ function viewWatch(g, p) {
   if (!S.spect || !g.players?.[S.spect]) S.spect = (others.find(([, v]) => v.state === 'playing') || others[0] || [])[0] || null;
   const t = S.spect ? g.players[S.spect] : null, hidden = g.settings.reveal === 'hidden';
   let mine = '<p class="muted">관전 중입니다. 다음 게임부터 자동으로 참여합니다.</p>';
-  if (p?.state === 'done') mine = `<p><b>완료!</b> ${hidden ? '결과는 모두 끝나면 공개됩니다.' : '기록 ' + fmt(((p.endAt || 0) - t0Of(g, p)) / 1000 + (p.penaltySec || 0))}</p>`;
+  if (p?.state === 'done' && isTeam(g)) {
+    const t = teamOf(g, S.pid), mem = Object.entries(g.players || {}).filter(([q]) => teamOf(g, q) === t), dn = mem.filter(([, v]) => v.state === 'done').length;
+    mine = `<div style="text-align:center;padding:6px 0"><div class="muted">완성! 당신은</div><div style="font-size:26px;font-weight:700;color:var(--ac)">${t}팀</div>
+      <div class="muted">팀원 ${mem.length}명 중 ${dn}명 완료 · 팀원은 끝나면 공개</div>
+      <div class="bar" style="margin-top:8px"><div style="width:${(dn / mem.length * 100).toFixed(0)}%"></div></div></div>`;
+  } else if (p?.state === 'done') mine = `<p><b>완료!</b> ${hidden ? '결과는 모두 끝나면 공개됩니다.' : '기록 ' + fmt(((p.endAt || 0) - t0Of(g, p)) / 1000 + (p.penaltySec || 0))}</p>`;
   if (p?.state === 'gaveup') mine = '<p><b>포기했습니다.</b> 다른 사람을 관전할 수 있습니다.</p>';
   const chips = others.map(([pid, v]) => `<span class="chip ${pid === S.spect ? 'on' : ''}" data-act="spect" data-pid="${pid}">${esc(v.name)}</span>`).join('');
   if (p?.state !== 'playing' && others.some(([, v]) => v.state === 'playing'))  // finished, gave up or just watching
@@ -1217,7 +1346,7 @@ function viewWatch(g, p) {
     ${others.length ? `<div class="chips" style="margin-bottom:8px">${chips}</div>` : ''}
     ${t ? `<div class="row muted"><span>${esc(t.name)} · ${t.state === 'playing' ? '진행 중' : t.state === 'done' ? '완료' : '포기'}</span><span>${t.filled || 0}/81</span></div>
       <div class="bar"><div style="width:${((t.filled || 0) / 81 * 100).toFixed(0)}%"></div></div>
-      ${boardHTML(t.board, g.puzzle, { sol: hidden ? null : S.solStr })}` : ''}
+      ${boardHTML(t.board, puzOf(g, t), { sol: hidden ? null : S.solStr })}` : ''}
     <div style="height:12px"></div>${playersHTML(g)}`;
 }
 
@@ -1225,7 +1354,7 @@ function viewChoice(g) {
   return `<div class="card"><p><b>진행 중인 게임이 있습니다</b></p>
     <p class="muted">${LEVEL[g.settings.difficulty]} · ${g.settings.reveal === 'instant' ? '즉시' : '숨김'} · 경과 <span id="elapsed"></span></p>
     ${canLateJoin(g) ? '<p class="muted">지금 참여하면 내 시간은 참여한 순간부터 잽니다. 아무도 절반을 채우기 전까지만 참여할 수 있어요.</p>' : ''}
-    ${Object.keys(g.players || {}).length >= MAX_PLAYERS || !canLateJoin(g) ? `<p class="muted">${Object.keys(g.players || {}).length >= MAX_PLAYERS ? `인원이 가득 찼습니다 (${MAX_PLAYERS}명).` : g.settings.attack ? '방해 모드 게임은 중간 참여가 안 됩니다.' : '이미 절반 넘게 진행돼 중간 참여가 마감됐습니다.'} 관전하다가 다음 게임부터 자동으로 참여합니다.</p><button class="pri" data-act="watch" style="width:100%">관전</button></div>` :
+    ${Object.keys(g.players || {}).length >= MAX_PLAYERS || !canLateJoin(g) ? `<p class="muted">${Object.keys(g.players || {}).length >= MAX_PLAYERS ? `인원이 가득 찼습니다 (${MAX_PLAYERS}명).` : isTeam(g) ? '팀전은 중간 참여가 안 됩니다.' : g.settings.attack ? '방해 모드 게임은 중간 참여가 안 됩니다.' : '이미 절반 넘게 진행돼 중간 참여가 마감됐습니다.'} 관전하다가 다음 게임부터 자동으로 참여합니다.</p><button class="pri" data-act="watch" style="width:100%">관전</button></div>` :
     `<div class="row" style="margin-top:10px"><button class="pri" data-act="joinnow" style="flex:1">지금 참여</button><button data-act="watch" style="flex:1">관전</button></div></div>`}
     ${playersHTML(g)}`;
 }
@@ -1234,7 +1363,16 @@ function setupHTML() {
   const s = S.setup, ch = (k, v, label, extra = '') => `<span class="chip ${s[k] === v ? 'on' : ''} ${extra}" data-act="set" data-k="${k}" data-v="${v}">${label}</span>`;
   const hidden = s.reveal === 'hidden';
   const tg = (k, label) => `<span class="chip ${s[k] && !(hidden && k === 'inputLock') ? 'on' : ''} ${hidden && k === 'inputLock' ? 'off' : ''}" data-act="tog" data-k="${k}">${label}</span>`;
-  return `<div class="card"><b>새 게임 설정</b>
+  const team = !S.solo && Number(s.team) >= 2;
+  const onl = Object.values(S.roomData?.presence || {}).filter(v => v.online && !v.left).length || 1;
+  const modeHTML = S.solo ? '' : `<label>게임 방식</label><div class="chips"><span class="chip ${team ? '' : 'on'}" data-act="set" data-k="team" data-v="0">개인전</span><span class="chip ${team ? 'on' : ''}" data-act="set" data-k="team" data-v="${team ? s.team : 2}">팀전</span></div>
+    ${team ? `<label>팀 수 (지금 ${onl}명)</label><div class="chips">${[2, 3, 4, 5].map(n => `<span class="chip ${+s.team === n ? 'on' : ''} ${n > onl ? 'off' : ''}" data-act="set" data-k="team" data-v="${n}">${n}팀</span>`).join('')}</div>
+      <p class="muted" style="margin:6px 0 0">팀은 시작할 때 무작위로 나누고, 각자 완성할 때까지 비밀이에요. 사람마다 힌트 배치가 다르고, 테두리 칸을 팀원이 맞히면 같이 채워져요. 팀전은 즉시 확인만 쓸 수 있어요.</p>` : ''}`;
+  if (team) return `<div class="card"><b>새 게임 설정</b>${modeHTML}
+    <label>난이도</label><div class="chips">${Object.keys(LEVEL).map(k => ch('difficulty', k, LEVEL[k])).join('')}</div>
+    <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한 20초')}</div>
+    <div class="row" style="margin-top:14px"><button data-act="cancelsetup" style="flex:1">취소</button><button class="pri" id="startBtn" data-act="start" style="flex:2">시작</button></div></div>`;
+  return `<div class="card"><b>새 게임 설정</b>${modeHTML}
     <label>난이도</label><div class="chips">${Object.keys(LEVEL).map(k => ch('difficulty', k, LEVEL[k])).join('')}</div>
     <label>오답 표시</label><div class="chips">${ch('reveal', 'instant', '즉시 (빨간 칸)')}${ch('reveal', 'hidden', '숨김 (끝나고 공개)')}</div>
     <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한 20초')}</div>
@@ -1260,6 +1398,7 @@ function viewResults() {
   if (S.tab === 'this') {
     const res = vg.results;
     if (!res) table = '<p class="muted">집계 중…</p>';
+    else if (isTeam(vg)) table = teamTableHTML(vg, res);
     else {
       const rows = Object.entries(res).sort((a, b) => (a[1].rank || 99) - (b[1].rank || 99));
       const gh = vg.ghost, myr = res[S.pid];
@@ -1279,6 +1418,17 @@ function viewResults() {
       <span class="chip ${S.tab === 'this' ? 'on' : ''}" data-act="tab" data-v="this">이번 판</span>
       ${S.solo ? '' : `<span class="chip ${S.tab === 'total' ? 'on' : ''}" data-act="tab" data-v="total">누적</span>`}</div>${S.tab === 'this' ? sel : ''}</div>
     ${table}</div>${extra}${bottom}`;
+}
+
+function teamTableHTML(vg, res) {
+  const by = {};
+  for (const [pid, r] of Object.entries(res)) (by[r.team] = by[r.team] || []).push([pid, r]);
+  const ts = Object.values(by).sort((a, b) => a[0][1].rank - b[0][1].rank);
+  return ts.map(mem => {
+    const r0 = mem[0][1], st = r => r.state === 'done' ? '완료' : r.state === 'gaveup' ? '포기' : r.prog + '%';
+    return `<div style="margin-bottom:10px"><div class="row" style="margin-bottom:2px"><b style="${r0.won ? 'color:var(--ac)' : ''}">${r0.team}팀 ${r0.won ? '승리 · ' + fmt(r0.totalSec) : '· 진행 ' + r0.teamProg + '%'}</b><span class="muted">${r0.points ? '+' + r0.points : ''}</span></div>
+      <table>${mem.map(([pid, r]) => `<tr class="click" data-act="replay" data-pid="${pid}"><td class="${pid === S.pid ? 'me' : ''}">${avHTML(vg.players?.[pid]?.av, vg.players?.[pid]?.cs, 24)} ${esc(r.name)}</td><td class="r">${st(r)}</td><td class="r">✕${r.mistakes}</td></tr>`).join('')}</table></div>`;
+  }).join('') + '<p class="muted">이름을 누르면 리플레이를 볼 수 있습니다.</p>';
 }
 
 function politeHTML() {
@@ -1558,14 +1708,14 @@ async function openReplay(gid, pid, room = S.room, game = null, back = null) {
   const g = game || S.games[gid]; if (!g) return;
   const raw = (await get(ref(db, `moves/${room}/${gid}/${pid}`))).val() || {};
   const moves = Object.keys(raw).sort().map(k => raw[k]);
-  const sol = SD.solveStr(g.puzzle), res = g.results?.[pid];
+  const pz = g.puz?.[pid] || g.puzzle, sol = g.sol || SD.solveStr(g.puzzle), res = g.results?.[pid];
   const max = Math.max(moves.length ? moves[moves.length - 1].t : 0, res?.pureSec || 0, 1);
-  S.rp = { g, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0, back };
+  S.rp = { g, pz, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0, back };
   $ov.style.display = 'block';
   drawReplay(true);
 }
 function replayBoard() {
-  const rp = S.rp, b = rp.g.puzzle.split('');
+  const rp = S.rp, b = (rp.pz || rp.g.puzzle).split('');
   for (const m of rp.moves) { if (m.t > rp.t) break; b[m.c] = m.v ? String(m.v) : '.'; }
   return b.join('');
 }
@@ -1581,7 +1731,7 @@ function drawReplay(full) {
       <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.</p></div>`;
     document.getElementById('rpRange').oninput = e => { rp.t = +e.target.value; drawReplay(false); };
   }
-  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.g.puzzle, { sol: rp.sol });
+  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.pz || rp.g.puzzle, { sol: rp.sol });
   document.getElementById('rpTime').textContent = fmt(rp.t) + ' / ' + fmt(rp.max);
   document.getElementById('rpRange').value = rp.t;
   document.getElementById('rpPlay').textContent = rp.playing ? '일시정지' : '재생';
