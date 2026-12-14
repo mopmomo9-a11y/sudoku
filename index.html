@@ -429,7 +429,7 @@ function progressOf(g, v) {
 }
 // ---------- daily challenge ----------
 // One puzzle per difficulty per day (KST). Up to DAILY_TRIES starts count; best run per person is ranked.
-const DAILY = ['normal', 'hard', 'expert'], DAILY_TRIES = 5, DAILY_BONUS = 2;
+const DAILY = ['normal', 'hard', 'expert'], DAILY_TRIES = 3, DAILY_BONUS = 2;
 const realNow = () => Date.now() + S.offset;
 const dayKey = (back = 0) => { const d = new Date(realNow() + 9 * 3600000 - back * 86400000); return 'd' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
 const dayWeekKey = day => { const d = new Date(Date.UTC(+day.slice(1, 5), +day.slice(5, 7) - 1, +day.slice(7, 9))); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return 'w' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
@@ -1362,7 +1362,7 @@ const CDQ = {
   team: ['팀원이 누군지는 비밀! 일단 믿어 보세요', '공유 칸은 먼저 먹는 팀이 임자', '배신자는 없습니다… 아마도', '내 팀은 다 풀고 나서 공개!',
     '팀원 탓 금지, 내 탓 먼저'],
   attack: ['방해권 쌓아서 한 방에!', '안개 조심, 먹물 조심, 친구 조심', '오늘의 적은 바로 옆자리'],
-  daily: ['오늘의 1위, 지금 탈환하러 갑니다', '고스트가 벌써 달리고 있어요 👻', '어제의 나보다 빠르게', '기회는 하루 다섯 번!'],
+  daily: ['오늘의 1위, 지금 탈환하러 갑니다', '고스트가 벌써 달리고 있어요 👻', '어제의 나보다 빠르게', '기회는 하루 세 번!'],
   solo: ['혼자라도 진지하게', '라이벌은 어제의 나', '아무도 안 보니까 실수해도 돼요']
 };
 function cdQuote(g) {
