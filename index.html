@@ -1568,7 +1568,7 @@ function playersHTML(g) {
     const em = v => { const pz = puzOf(g, v); let e = 0; for (let k = 0; k < 81; k++) if (pz[k] === '.') e++; return e || 1; };
     const lanes = Object.entries(ps).sort((a, b) => (a[1].joinAt || 0) - (b[1].joinAt || 0) || a[0].localeCompare(b[0])).map(([pid, v]) => {
       const pct = v.state === 'done' ? 100 : Math.min(100, progressOf(g, v) / em(v) * 100);
-      const st = v.state === 'done' ? fmt(((v.endAt || 0) - t0Of(g, v)) / 1000) : v.state === 'gaveup' ? '포기' : (hidden ? '' : '✕' + (v.mistakes || 0));
+      const st = v.state === 'done' ? fmt(((v.endAt || 0) - t0Of(g, v)) / 1000 + (hidden ? 0 : (v.penaltySec || 0))) : v.state === 'gaveup' ? '포기' : (hidden ? '' : '✕' + (v.mistakes || 0));
       const off = !S.local && v.state === 'playing' && !online(pid) ? ' style="opacity:.45"' : '';
       return `<div class="lane"${off}><span class="ln ${pid === S.pid ? 'me' : ''}">${esc(v.name)}</span><div class="trk"><div class="runner ${v.state === 'done' ? 'done' : ''}" style="left:calc(${pct.toFixed(1)}% * .86)">${avHTML(pid === S.pid ? publicAv() : v.av, v.cs, 24)}</div></div><span class="ls">${st}</span></div>`;
     }).join('');
