@@ -808,6 +808,7 @@ async function checkBadges(gid, g) {
   const key = 'sudoku_bdg_' + gid;
   try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch (e) { return; }
   const r = g.results?.[S.pid]; if (!r) return;
+  if (!S.solo && !S.local && Object.keys(g.results).length < 2) return;  // alone in a room: not recorded
   const won = isTeam(g) ? r.won : r.rank === 1 && r.state === 'done';
   const n = Object.keys(g.results).length, out = [];
   if (r.state === 'done' && !(r.mistakes > 0)) out.push('clean');
@@ -1372,6 +1373,7 @@ async function finalize(gid) {
   const results = isTeam(g) ? computeTeamResults(g, ps, quit) : computeResults(g, ps);
   await set(ref(db, `games/${S.room}/${gid}/results`), results);
   if (S.local) { queueUpload(gid, results); return; }
+  if (!S.solo && Object.keys(results).length < 2) return;  // played alone in a room: no records, room totals or weekly stats
   if (!isTeam(g)) for (const [p, r] of Object.entries(results)) {  // team games don't set records
     if (r.state !== 'done' || !(r.totalSec > 0)) continue;
     await runTransaction(ref(db, `records/${g.settings.difficulty}`), cur =>
@@ -1755,6 +1757,7 @@ function viewResults() {
   if (S.tab === 'this') {
     const res = vg.results;
     pod = res && !S.solo ? podiumHTML(vg, res) : '';
+    if (res && !S.solo && Object.keys(res).length < 2) pod = '<p class="muted" style="margin:0 0 8px">혼자 한 판이라 순위·점수·기록에 반영되지 않아요.</p>';
     if (!res) table = '<p class="muted">집계 중…</p>';
     else if (isTeam(vg)) table = teamTableHTML(vg, res);
     else {
