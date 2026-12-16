@@ -96,6 +96,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .ink{position:absolute;pointer-events:none;border-radius:50%;background:radial-gradient(circle,#111 0 45%,rgba(17,17,17,.85) 55%,rgba(17,17,17,0) 72%);animation:inkfade 3.2s ease-in forwards;z-index:2}
 @keyframes inkfade{0%{opacity:0;transform:scale(.6)}10%{opacity:.92;transform:scale(1)}75%{opacity:.85}100%{opacity:0}}
 #fx{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+#net{position:fixed;left:0;right:0;top:0;z-index:20;background:var(--dg);color:#fff;text-align:center;font-size:13px;font-weight:600;padding:6px 8px}
 .lane{display:flex;align-items:center;gap:6px;padding:3px 0}
 .lane .ln{width:64px;flex-shrink:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane .ln.me{font-weight:700;color:var(--ac)}
@@ -117,6 +118,12 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .atkby{position:absolute;left:0;right:0;top:16%;display:flex;flex-direction:column;align-items:center;gap:6px;animation:atkby 2s ease-out forwards}
 .atkby div{font-size:20px;font-weight:800;color:var(--dg);background:var(--card);padding:4px 14px;border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 @keyframes atkby{0%{opacity:0;transform:translateY(-40px) scale(.6)}15%{opacity:1;transform:translateY(0) scale(1.1)}25%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:translateY(10px)}}
+.lob{display:flex;align-items:center;gap:8px;min-height:34px;padding:2px 0}
+.lob .who{display:flex;align-items:center;gap:6px;font-size:14px;flex-shrink:0}.lob .who.me{font-weight:700}
+.bub{position:relative;background:var(--acbg);color:var(--ac);padding:5px 10px;border-radius:12px;font-size:13px;max-width:60%;word-break:break-all;animation:bub .25s ease-out}
+.bub:before{content:'';position:absolute;left:-5px;top:50%;margin-top:-5px;border:5px solid transparent;border-right-color:var(--acbg);border-left:0}
+.bub.rdy{background:#e3f4e8;color:#1e6b3a}.bub.rdy:before{border-right-color:#e3f4e8}
+@keyframes bub{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
 .bdg{display:inline-flex;align-items:center;gap:2px;padding:2px 7px;margin:2px;border-radius:10px;background:var(--peer);font-size:12px}
 .bdgs{font-size:11px;letter-spacing:-1px;margin-left:2px}
 .emo{position:absolute;bottom:22%;text-align:center;opacity:0;animation:emo 3s ease-out forwards}
@@ -167,7 +174,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, linkWithCredential, unlink } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getDatabase, ref as fbRef, get as fbGet, set as fbSet, update as fbUpdate, push as fbPush, onValue as fbOnValue, runTransaction as fbRunTransaction, serverTimestamp, onDisconnect as fbOnDisconnect, remove as fbRemove, query as fbQuery, orderByChild, startAt, onChildAdded as fbOnChildAdded, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getDatabase, ref as fbRef, get as fbGet, set as fbSet, update as fbUpdate, push as fbPush, onValue as fbOnValue, runTransaction as fbRunTransaction, serverTimestamp, onDisconnect as fbOnDisconnect, remove as fbRemove, query as fbQuery, orderByChild, startAt, onChildAdded as fbOnChildAdded, limitToLast, goOnline, goOffline } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBslZxzIy5xfzgQSjly_40jicyCjSveTnk",
@@ -368,6 +375,34 @@ const S = {
   sel: null, sticky: null, spect: null, choice: null, autoJoin: null,
   tab: 'this', viewGameId: null, emoAt: 0, recs: {}, solo: null, idleWarned: false, token: null, fxs: {}, lastHit: 0, rankSig: '', rankAt: 0, ghost: null, lastMaint: 0, idxSig: '', idxAt: 0, pendingErase: new Set(), hits: {}, lead: null, ghPassed: false, tPend: new Set(), tCompWant: 0, setup: null, ending: {}, offset: 0, rp: null
 };
+// ---------- staying awake / reconnecting ----------
+// While a game is on screen, ask the browser to keep the screen on (Wake Lock), so power saving doesn't
+// cut the connection. When the page comes back, reconnect at once instead of waiting for the SDK's backoff.
+const wake = { lock: null, req: false };
+function wantWake() { const g = S.room ? curGame() : null; return !!g && g.status === 'playing' && !document.hidden; }
+async function syncWake() {
+  if (!('wakeLock' in navigator)) return;
+  if (wantWake()) {
+    if (wake.lock || wake.req) return;
+    wake.req = true;
+    try { wake.lock = await navigator.wakeLock.request('screen'); wake.lock.addEventListener('release', () => { wake.lock = null; }); } catch (e) {}
+    wake.req = false;
+  } else if (wake.lock) { wake.lock.release().catch(() => {}); wake.lock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || S.local || !S.room) return;
+  syncWake();
+  if (!S.connected) { try { goOffline(db); goOnline(db); } catch (e) {} }  // skip the reconnect backoff
+  render();
+});
+function netBanner() {
+  let el = document.getElementById('net');
+  const off = !!S.room && !S.local && S.everConnected && !S.connected;
+  if (!el) { if (!off) return; el = document.createElement('div'); el.id = 'net'; document.body.appendChild(el); }
+  el.textContent = '연결이 끊겼어요 · 다시 연결하는 중…';
+  el.style.display = off ? 'block' : 'none';
+}
+
 // in a local solo game the clock stops while the app is in the background, so only active time counts
 const now = () => Date.now() + S.offset - (S.local ? S.pauseTot + (S.hidAt ? Date.now() - S.hidAt : 0) : 0);
 document.addEventListener('visibilitychange', () => {
@@ -500,9 +535,26 @@ function boot() {
   enterRoom();
 }
 
+// new players can only sign up through the link of a room that is still open
 async function renderIdentity() {
-  let names = {};
-  if (S.room) { try { names = (await get(ref(db, `names/${S.room}`))).val() || {}; } catch (e) {} }
+  let names = {}, open = false;
+  if (S.room && !S.local) {
+    try {
+      const rd = (await get(ref(db, `rooms/${S.room}`))).val();
+      open = !!rd?.createdAt && !rd.closedAt && !rd.solo && !isStale(rd);
+      if (open) names = (await get(ref(db, `names/${S.room}`))).val() || {};
+    } catch (e) {}
+  }
+  if (!open) {
+    $app.innerHTML = `<h1>스도쿠 대전</h1>
+      <div class="card"><p><b>초대받은 분만 가입할 수 있어요</b></p>
+        <p class="muted">${S.room ? '이 방은 이미 닫혀서 새로 가입할 수 없어요. ' : ''}친구에게 지금 열려 있는 방의 링크를 받아 그 링크로 들어와 주세요.</p></div>
+      <div class="card"><div class="row"><b>이미 가입했다면</b></div>
+        <p class="muted">구글 계정을 연결해 둔 경우 다른 기기에서도 바로 들어갈 수 있어요. PIN으로 들어가려면 방 링크로 들어와 주세요.</p>
+        <button id="gGo" style="width:100%">구글로 로그인</button></div>`;
+    document.getElementById('gGo').onclick = () => openGoogle('signin');
+    return;
+  }
   const opts = Object.keys(names).sort().map(n => `<option value="${esc(names[n])}">${esc(n)}</option>`).join('');
   $app.innerHTML = `
     <h1>스도쿠 대전${S.room ? ' · 방 ' + esc(S.room) : ''}</h1>
@@ -534,7 +586,7 @@ async function renderIdentity() {
       const pid = push(ref(db, 'players')).key;
       await update(ref(db), { [`secrets/${pid}`]: { pin }, [`links/${pid}/${S.uid}`]: pin });
       await set(ref(db, `users/${S.uid}`), pid);
-      await set(ref(db, `players/${pid}`), { name, createdAt: serverTimestamp() });
+      await set(ref(db, `players/${pid}`), { name, createdAt: serverTimestamp(), via: S.room });
       S.pid = pid; S.name = name; boot();
     } catch (e) { err.textContent = '실패: ' + e.message; }
   };
@@ -978,10 +1030,10 @@ async function subscribeRoom() {
   onValue(ref(db, '.info/connected'), s => {
     S.connected = !!s.val();
     if (!s.val()) return;
-    S.connectedAt = Date.now();
+    S.connectedAt = Date.now(); S.everConnected = true;
     if (S.leaving) return;
     onDisconnect(pRef).update({ online: false, lastSeen: serverTimestamp() }).then(() =>
-      update(pRef, { name: S.name, online: true, left: null, lastSeen: serverTimestamp() }));
+      update(pRef, { name: S.name, av: publicAv(), online: true, left: null, lastSeen: serverTimestamp() }));
   });
   touchRoom();
   onValue(ref(db, `rooms/${S.room}`), s => { S.roomData = s.val() || {}; onData(); });
@@ -1016,6 +1068,8 @@ function onData() {
   teamSync();
   if (g && g.status === 'finished' && g.results?.[S.pid]) checkBadges(S.gameId, g);
   if (g && g.status === 'playing') watchLead(g);
+  const mc = S.roomData?.chat?.[S.pid];
+  if (mc?.ready && g && g.status === 'playing' && g.startAt > (mc.at || 0) && !S.local) remove(ref(db, `rooms/${S.room}/chat/${S.pid}`)).catch(() => {});
   if (g?.ghost && (!S.ghost || S.ghost.gid !== S.gameId)) loadGhost(S.gameId, g);
   updateIndex();
   render();
@@ -1691,7 +1745,7 @@ function viewResults() {
   else if (claim && claim.pid !== S.pid) bottom = `<div class="card muted">${esc(claim.name)}님이 새 게임을 준비 중입니다…</div>`;
   else if (S.daily) bottom = `<a href="${location.pathname}" class="btnlink"><button class="pri" style="width:100%;padding:13px">메인으로</button></a>`;
   else bottom = `<button class="pri" data-act="new" style="width:100%;padding:13px">새 게임</button>`;
-  const extra = S.solo ? '' : presenceHTML() + politeHTML();
+  const extra = S.solo ? '' : lobbyHTML() + politeHTML();
   if (!fins.length) return `<div class="card"><p><b>첫 게임을 시작하세요</b></p><p class="muted">${S.solo ? '새 게임을 눌러 시작하세요.' : '링크를 복사해 친구에게 보내고, 모두 들어오면 새 게임을 누르세요.'}</p></div>
     ${extra}${bottom}`;
   if (!S.viewGameId || !S.games[S.viewGameId]) S.viewGameId = fins[0][0];
@@ -1756,6 +1810,46 @@ function politeHTML() {
     <p class="muted" style="font-size:11px;margin:8px 0 0">애니메이션 이모지: Google Noto Emoji (CC BY 4.0)</p></div>`;
 }
 
+// ---------- quick chat (waiting room / results only) ----------
+// One bubble per person at rooms/{room}/chat/{pid}. Normal lines vanish after CHAT_MS;
+// "준비 완료" stays until the next game starts, a new line replaces it, or the sender disconnects.
+const CHAT_MS = 8000, CHAT_GAP = 2000, READY = '준비 완료';
+const CHAT_QUICK = ['한 판 더?', '잠깐만요!', 'ㅋㅋㅋ', '졌다…', READY];
+async function sendChat(text) {
+  text = String(text || '').trim().slice(0, 60);
+  if (!text || !S.room || S.local) return;
+  if (Date.now() - (S.chatAt || 0) < CHAT_GAP) return toast('잠깐만요, 너무 빨라요');
+  S.chatAt = Date.now();
+  const r = ref(db, `rooms/${S.room}/chat/${S.pid}`), mine = S.chatAt, ready = text === READY;
+  try {
+    await onDisconnect(r).remove();
+    await set(r, { t: text, at: serverTimestamp(), ...(ready ? { ready: true } : {}) });
+  } catch (e) { return toast('보내지 못했어요'); }
+  if (!ready) setTimeout(() => { if (S.chatAt === mine) remove(r).catch(() => {}); }, CHAT_MS);
+}
+function chatLine(pid, c, g) {
+  if (!c) return null;
+  if (c.ready) return g && g.status === 'playing' && g.startAt > (c.at || 0) ? null : { txt: '✅ ' + READY, ready: true };
+  const left = (c.at || 0) + CHAT_MS - realNow();
+  return left > 0 ? { txt: c.t, left } : null;
+}
+function lobbyHTML() {
+  const ps = Object.entries(S.roomData.presence || {}).filter(([, v]) => v.online && !v.left);
+  const ch = S.roomData.chat || {}, g = curGame();
+  let next = Infinity;
+  const rows = ps.map(([pid, v]) => {
+    const l = chatLine(pid, ch[pid], g); if (l?.left) next = Math.min(next, l.left);
+    return `<div class="lob"><span class="who ${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : v.av, null, 26)} ${esc(v.name)}</span>${l ? `<span class="bub ${l.ready ? 'rdy' : ''}">${esc(l.txt)}</span>` : ''}</div>`;
+  }).join('');
+  clearTimeout(S.chatT); if (next < Infinity) S.chatT = setTimeout(render, next + 60);
+  return `<div class="card"><div class="muted" style="margin-bottom:4px">접속 중 ${ps.length}명</div>${rows}
+    <div class="row" style="margin-top:8px;gap:6px"><input id="chatIn" maxlength="60" placeholder="한마디 (8초 뒤 사라져요)" style="flex:1;min-width:0" autocomplete="off"><button class="sm pri" data-act="chat">보내기</button></div>
+    <div class="chips" style="margin-top:6px">${CHAT_QUICK.map(q => `<span class="chip" data-act="chatq" data-v="${esc(q)}">${esc(q)}</span>`).join('')}</div></div>`;
+}
+document.addEventListener('keydown', e => {
+  if (e.target?.id === 'chatIn' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const v = e.target.value; e.target.value = ''; sendChat(v); }
+});
+
 function presenceHTML() {
   const ps = Object.entries(S.roomData.presence || {}).filter(([, v]) => v.online);
   return `<p class="muted">접속 중 ${ps.length}명: ${ps.map(([, v]) => esc(v.name)).join(', ')}</p>`;
@@ -1770,7 +1864,9 @@ function render() {
     else if (p || S.choice === 'watch') body = viewWatch(g, p);
     else body = viewChoice(g);
   } else body = viewResults();
+  const ci = document.getElementById('chatIn'), keep = ci && (ci.value || document.activeElement === ci) ? { v: ci.value, f: document.activeElement === ci, s: ci.selectionStart } : null;
   $app.innerHTML = header() + body;
+  if (keep) { const n = document.getElementById('chatIn'); if (n) { n.value = keep.v; if (keep.f) { n.focus(); try { n.setSelectionRange(keep.s, keep.s); } catch (e) {} } } }
   tick();
 }
 
@@ -1779,6 +1875,7 @@ function tick() {
   if (eb) eb.classList.toggle('cool', Date.now() - S.emoAt < emoCool());
   document.querySelectorAll('.grace').forEach(x => { const left = GRACE - (now() - +x.dataset.ls); x.textContent = left > 0 ? '연결 끊김 ' + fmt(left / 1000) : '연결 끊김'; });
   if (S.leaving) return;
+  netBanner(); syncWake();
   if (Date.now() - S.lastMaint > 1000) { S.lastMaint = Date.now(); maintain(); if (Date.now() - S.idxAt > 60000) updateIndex(true); if (Date.now() - (S.touchAt || 0) > 5 * 60000) touchRoom(); }
   const g = curGame(), p = me();
   if (!g) return;
@@ -1835,6 +1932,8 @@ $app.addEventListener('click', e => {
   else if (a === 'tab') { S.tab = el.dataset.v; render(); }
   else if (a === 'replay') openReplay(S.viewGameId, el.dataset.pid);
   else if (a === 'emo') sendEmote(el.dataset.e);
+  else if (a === 'chat') { const i = document.getElementById('chatIn'); const v = i?.value || ''; if (i) i.value = ''; sendChat(v); }
+  else if (a === 'chatq') sendChat(el.dataset.v);
   else if (a === 'attack') sendAttack();
 });
 document.addEventListener('click', e => {
