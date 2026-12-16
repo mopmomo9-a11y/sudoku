@@ -468,6 +468,8 @@ const realNow = () => Date.now() + S.offset;
 const dayKey = (back = 0) => { const d = new Date(realNow() + 9 * 3600000 - back * 86400000); return 'd' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
 const dayWeekKey = day => { const d = new Date(Date.UTC(+day.slice(1, 5), +day.slice(5, 7) - 1, +day.slice(7, 9))); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return 'w' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
 const clock = t => new Date(t).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+const penOf = r => Math.max(0, Math.round((r.totalSec || 0) - (r.pureSec ?? r.totalSec ?? 0)));
+const runTime = r => fmt(r.totalSec) + (penOf(r) ? ` <span class="pen" style="margin-left:2px;font-size:11px">(+${fmt(penOf(r))})</span>` : '');
 const bestRun = runs => Object.entries(runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at)[0] || null;
 const roomLink = () => location.origin + location.pathname + '?room=' + S.room;
 
@@ -649,8 +651,8 @@ function renderHome() {
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
     const dRows = DAILY.map(df => {
       const d = H.day?.[df] || {}, b = bestRun(d.runs), yb = bestRun(H.yday?.[df]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
-      return `<div class="drow"><div style="min-width:0"><b>${DLABEL[df]}</b> ${b ? `<span class="dname" data-h="drank" data-v="${df}">👑 ${esc(b[1].name)} ${fmt(b[1].totalSec)}</span>` : '<span class="muted">아직 1위 없음</span>'}
-          ${yb ? `<div class="muted" style="font-size:11px">${df === 'hardatk' ? '오늘의 방해꾼' : '어제 1위'} ${esc(yb[1].name)} ${fmt(yb[1].totalSec)}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${df}">리플레이</span>` : ''}</div>` : ''}</div>
+      return `<div class="drow"><div style="min-width:0"><b>${DLABEL[df]}</b> ${b ? `<span class="dname" data-h="drank" data-v="${df}">👑 ${esc(b[1].name)} ${runTime(b[1])}</span>` : '<span class="muted">아직 1위 없음</span>'}
+          ${yb ? `<div class="muted" style="font-size:11px">${df === 'hardatk' ? '오늘의 방해꾼' : '어제 1위'} ${esc(yb[1].name)} ${runTime(yb[1])}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${df}">리플레이</span>` : ''}</div>` : ''}</div>
         <button class="sm ${left > 0 ? 'pri' : ''}" data-h="dgo" data-v="${df}" style="white-space:nowrap">${left > 0 ? '도전' : '연습'}</button></div>`;
     }).join('');
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
@@ -728,8 +730,8 @@ function openDaily(df, d) {
   const runs = Object.entries(d?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
   const hist = Object.values(d?.hist || {}).sort((a, b) => a.at - b.at);
   $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${DLABEL[df]} 순위</b><button class="sm" data-rp="close">닫기</button></div>
-    ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(r.name)}${i === 0 ? ' 👑' : ''}</td><td class="r">${fmt(r.totalSec)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
-    ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(h.name)}</span><span>${fmt(h.totalSec)}</span></div>`).join('')}` : ''}</div>`;
+    ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(r.name)}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
+    ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(h.name)}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
   $ov.style.display = 'block';
 }
 
@@ -1288,7 +1290,7 @@ async function flushPending() {
         const tr = await fbRunTransaction(fbRef(db, `${base}/runs/${it.pid}`), cur => (!cur || d.v.totalSec < cur.totalSec) ? d.v : undefined);
         if (tr.committed) {
           const b = bestRun((await fbGet(fbRef(db, `${base}/runs`))).val());
-          if (b && b[0] === it.pid) { await fbPush(fbRef(db, `${base}/hist`), { pid: it.pid, name: d.v.name, totalSec: d.v.totalSec, at: d.v.at }); giveBadges(['retake']); }
+          if (b && b[0] === it.pid) { await fbPush(fbRef(db, `${base}/hist`), { pid: it.pid, name: d.v.name, totalSec: d.v.totalSec, pureSec: d.v.pureSec, at: d.v.at }); giveBadges(['retake']); }
         }
       }
     } catch (e) { left.push(it); }
