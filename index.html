@@ -36,7 +36,9 @@ label{display:block;font-size:13px;color:var(--tx2);margin:10px 0 4px}
 .cell.g{font-weight:700}.cell.u{color:var(--ac)}
 .cell.peer{background:var(--peer)}.cell.same{background:var(--same)}
 .cell.wrong{background:var(--dgbg);color:var(--dg)}
-.cell.sf{background:var(--tmbg);color:var(--tmtx)}.cell.gv{background:var(--gvbg);color:var(--gvtx)}
+.cell.sf{background:var(--tmbg);color:var(--tmtx);animation:fadeSf 1.6s ease-out forwards}.cell.gv{background:var(--gvbg);color:var(--gvtx);animation:fadeGv 1.6s ease-out forwards}
+@keyframes fadeSf{0%{background:#9fdcc8;transform:scale(1.12)}15%{transform:scale(1)}70%{background:var(--tmbg)}100%{background:transparent}}
+@keyframes fadeGv{0%{background:#f7d77a;transform:scale(1.12)}15%{transform:scale(1)}70%{background:var(--gvbg)}100%{background:transparent}}
 .cell.sf.same,.cell.gv.same{box-shadow:inset 0 0 0 2px #8fa0bf}
 .cell.flash{animation:flash 1.2s ease-out}@keyframes flash{0%{background:#9fdcc8;transform:scale(1.12)}100%{transform:scale(1)}}
 .cell.sel{box-shadow:inset 0 0 0 2px var(--ac)}
@@ -427,7 +429,7 @@ function teamSync() {
     }
   }
   if (!add.length) return;
-  S.flash = { cells: new Set(add), until: Date.now() + 1300 }; setTimeout(render, 1350);
+  S.flash = { cells: new Set(add), until: Date.now() + 1600 }; setTimeout(render, 1650);
   toast(`${add.length}칸이 채워졌어요`);
   for (const c of add) {
     b[c] = S.solStr[c]; S.tPend.add(c);
@@ -1422,7 +1424,8 @@ async function place(i, n) {
   update(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), upd).catch(e => toast('저장 실패'));
   if (isTeam(g) && v && v === S.sol[i] && Object.values(g.shared || {}).includes(i)) {  // first solver shares it with the team
     const t = shareOf(g, S.pid);
-    if (t != null && !g.tfill?.[t]?.[i]) set(ref(db, `games/${S.room}/${gid}/tfill/${t}/${i}`), S.pid).catch(() => {});
+    if (t != null && !g.tfill?.[t]?.[i]) set(ref(db, `games/${S.room}/${gid}/tfill/${t}/${i}`), S.pid)
+      .then(() => { S.gflash = { cells: new Set([i]), until: Date.now() + 1600 }; render(); setTimeout(render, 1650); }).catch(() => {});
   }
 }
 
@@ -1601,7 +1604,8 @@ function viewPlay(g, p) {
     const tf = g.tfill?.[shareOf(g, S.pid)] || {};
     const sf = new Set([...Object.entries(tf).filter(([, by]) => by !== S.pid).map(([c]) => +c), ...String(p.cf || '').split(',').filter(Boolean).map(Number)]);
     const gv = new Set(Object.entries(tf).filter(([, by]) => by === S.pid).map(([c]) => +c));
-    bo = { sf, gv, flash: S.flash && S.flash.until > Date.now() ? S.flash.cells : null };
+    // colours show only briefly right after a cell is given or received, then the board looks normal again
+    bo = { sf: S.flash && S.flash.until > Date.now() ? S.flash.cells : null, gv: S.gflash && S.gflash.until > Date.now() ? S.gflash.cells : null };
     extra += `<div class="atk"><span>팀전 · ${g.settings.team}팀 · 내 팀은 완성하면 공개</span><span><span style="background:var(--gvbg);color:var(--gvtx);padding:1px 6px;border-radius:5px">준 칸 ${gv.size}</span> <span style="background:var(--tmbg);color:var(--tmtx);padding:1px 6px;border-radius:5px">받은 칸 ${sf.size}</span></span></div>`;
   }
   if (g.daily?.atk && S.daily?.sched) {
