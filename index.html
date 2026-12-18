@@ -1846,7 +1846,8 @@ function lobbyHTML() {
   }).join('');
   clearTimeout(S.chatT); if (next < Infinity) S.chatT = setTimeout(render, next + 60);
   return `<div class="card"><div class="muted" style="margin-bottom:4px">접속 중 ${ps.length}명</div>${rows}
-    <div class="row" style="margin-top:8px;gap:6px"><input id="chatIn" maxlength="60" placeholder="한마디 (8초 뒤 사라져요)" style="flex:1;min-width:0" autocomplete="off"><button class="sm pri" data-act="chat">보내기</button></div>
+</div>
+    <div class="card" id="chatBar"><div class="row" style="gap:6px"><input id="chatIn" maxlength="60" placeholder="한마디 (8초 뒤 사라져요)" style="flex:1;min-width:0" autocomplete="off"><button class="sm pri" data-act="chat">보내기</button></div>
     <div class="chips" style="margin-top:6px">${CHAT_QUICK.map(q => `<span class="chip" data-act="chatq" data-v="${esc(q)}">${esc(q)}</span>`).join('')}</div></div>`;
 }
 document.addEventListener('keydown', e => {
@@ -1867,9 +1868,21 @@ function render() {
     else if (p || S.choice === 'watch') body = viewWatch(g, p);
     else body = viewChoice(g);
   } else body = viewResults();
-  const ci = document.getElementById('chatIn'), keep = ci && (ci.value || document.activeElement === ci) ? { v: ci.value, f: document.activeElement === ci, s: ci.selectionStart } : null;
-  $app.innerHTML = header() + body;
-  if (keep) { const n = document.getElementById('chatIn'); if (n) { n.value = keep.v; if (keep.f) { n.focus(); try { n.setSelectionRange(keep.s, keep.s); } catch (e) {} } } }
+  const html = header() + body;
+  // While someone is typing, never rebuild the chat box: replacing the input breaks Korean IME composition
+  // (letters come apart into ㅎ ㅏ ㄴ). Everything around it is redrawn; the box itself stays in place.
+  const keep = document.getElementById('chatBar'), ci = document.getElementById('chatIn');
+  if (keep && keep.parentNode === $app && ci && (document.activeElement === ci || ci.value)) {
+    const tmp = document.createElement('div'); tmp.innerHTML = html;
+    const nk = tmp.querySelector('#chatBar');
+    if (nk && nk.parentNode === tmp) {
+      [...$app.childNodes].forEach(n => { if (n !== keep) n.remove(); });
+      let before = true;
+      for (const n of [...tmp.childNodes]) { if (n === nk) { before = false; continue; } if (before) $app.insertBefore(n, keep); else $app.appendChild(n); }
+      tick(); return;
+    }
+  }
+  $app.innerHTML = html;
   tick();
 }
 
