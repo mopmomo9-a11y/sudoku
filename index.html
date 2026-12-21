@@ -104,17 +104,20 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .trk:after{content:'🏁';position:absolute;right:2px;top:3px;font-size:13px}
 .runner{position:absolute;top:1px;transition:left .5s ease-out}
 .runner.done{animation:hop .6s ease-in-out infinite alternate}@keyframes hop{to{transform:translateY(-3px)}}
+.runner.locked img,.runner.locked svg{filter:grayscale(1) brightness(.85)}
+.runner .lkic{position:absolute;left:5px;top:-7px;font-size:15px;animation:clamp .35s cubic-bezier(.3,1.6,.5,1) both}
+.runner .lk{position:absolute;left:24px;top:-6px;font-size:10px;font-weight:700;color:#fff;background:var(--dg);border-radius:7px;padding:0 4px;line-height:14px}
+@keyframes clamp{from{transform:translateY(-12px) scale(1.4);opacity:0}to{transform:none;opacity:1}}
 .lane .ls{width:62px;flex-shrink:0;text-align:right;font-size:11px;color:var(--tx2)}
 .pod{display:flex;align-items:flex-end;justify-content:center;gap:6px;margin:4px 0 12px}
 .pod .col{display:flex;flex-direction:column;align-items:center;width:31%;min-width:0}
 .pod .nm{font-size:12px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:2px 0}
-.pod .blk{width:100%;border-radius:8px 8px 0 0;display:flex;align-items:flex-start;justify-content:center;padding-top:4px;font-weight:700;color:#fff;transform-origin:bottom;animation:rise .7s cubic-bezier(.2,.9,.3,1.2) both}
-.pod .av{animation:drop .5s ease-out both}
-@keyframes rise{from{transform:scaleY(0)}to{transform:scaleY(1)}}@keyframes drop{from{opacity:0;transform:translateY(-20px)}to{opacity:1;transform:none}}
-.rev{position:absolute;left:0;right:0;top:30%;text-align:center;animation:rev 1.8s ease-out forwards}
-.rev b{display:inline-block;font-size:44px;font-weight:900;color:#fff;background:var(--dg);padding:4px 18px;border-radius:12px;transform:rotate(-4deg);box-shadow:0 6px 20px rgba(0,0,0,.25)}
-.rev span{display:block;margin-top:8px;font-size:18px;font-weight:700;color:var(--tx);text-shadow:0 0 6px var(--bg)}
-@keyframes rev{0%{opacity:0;transform:scale(2.2)}12%{opacity:1;transform:scale(.95)}20%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:translateY(-30px)}}
+.pod .blk{width:100%;border-radius:8px 8px 0 0;display:flex;align-items:flex-start;justify-content:center;padding-top:4px;font-weight:700;color:#fff;height:var(--h);animation:rise var(--d) cubic-bezier(.25,.6,.3,1) both}
+@keyframes rise{from{height:22px}to{height:var(--h)}}
+.rev{position:absolute;text-align:center;max-width:70%;animation:rev 1.8s ease-out forwards}
+.rev b{display:inline-block;font-size:24px;font-weight:900;color:#fff;background:var(--dg);padding:2px 12px;border-radius:10px;transform:rotate(var(--rot,-4deg))}
+.rev span{display:block;margin-top:4px;font-size:13px;font-weight:700;color:var(--tx);background:rgba(255,255,255,.7);padding:1px 8px;border-radius:8px}
+@keyframes rev{0%{opacity:0;transform:scale(1.6)}12%{opacity:.75;transform:scale(.95)}20%{transform:scale(1)}80%{opacity:.75}100%{opacity:0;transform:translateY(-20px)}}
 .atkby{position:absolute;left:0;right:0;top:16%;display:flex;flex-direction:column;align-items:center;gap:6px;animation:atkby 2s ease-out forwards}
 .atkby div{font-size:20px;font-weight:800;color:var(--dg);background:var(--card);padding:4px 14px;border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 @keyframes atkby{0%{opacity:0;transform:translateY(-40px) scale(.6)}15%{opacity:1;transform:translateY(0) scale(1.1)}25%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:translateY(10px)}}
@@ -124,6 +127,10 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .bub:before{content:'';position:absolute;left:-5px;top:50%;margin-top:-5px;border:5px solid transparent;border-right-color:var(--acbg);border-left:0}
 .bub.rdy{background:#e3f4e8;color:#1e6b3a}.bub.rdy:before{border-right-color:#e3f4e8}
 @keyframes bub{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
+.rules{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
+.rule{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--tx2);background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:2px 8px 2px 5px;cursor:pointer;line-height:18px}
+.rule i{font-style:normal;font-size:13px}
+.rules.big{justify-content:center;margin:10px 0 0;pointer-events:auto}.rules.big .rule{font-size:13px;padding:4px 10px 4px 7px}.rules.big .rule i{font-size:17px}
 .bdg{display:inline-flex;align-items:center;gap:2px;padding:2px 7px;margin:2px;border-radius:10px;background:var(--peer);font-size:12px}
 .bdgs{font-size:11px;letter-spacing:-1px;margin-left:2px}
 .emo{position:absolute;bottom:22%;text-align:center;opacity:0;animation:emo 3s ease-out forwards}
@@ -358,8 +365,29 @@ const $fx = document.getElementById('fx'), $app = document.getElementById('app')
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const h = (sec / 3600) | 0, m = ((sec % 3600) / 60) | 0, s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
 const r1 = x => Math.round(x * 10) / 10;
-let toastT; const toast = msg => { $toast.textContent = msg; $toast.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => $toast.style.display = 'none', 2200); };
+let toastT; const toast = msg => { $toast.textContent = msg; $toast.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => $toast.style.display = 'none', Math.max(2200, String(msg).length * 70)); };
 const LEVEL = { easy: '쉬움', normal: '보통', normal2: '보통+', hard: '어려움', hard2: '어려움+', expert: '최상' };
+// ---------- rule icons shown while a game is on ----------
+const LV_IC = { easy: '🌱', normal: '🌿', normal2: '🌳', hard: '🔥', hard2: '🌋', expert: '💀' };
+function rulesOf(g) {
+  const st = g.settings || {}, out = [];
+  out.push([LV_IC[st.difficulty] || '🧩', LEVEL[st.difficulty] || '', `난이도 ${LEVEL[st.difficulty] || ''}`]);
+  out.push(st.reveal === 'hidden' ? ['🙈', '숨김', '정답 숨김: 다 채울 때까지 맞았는지 알려 주지 않아요. 끝나고 틀린 칸으로 실수를 매겨요.'] : ['✅', '즉시', '즉시 확인: 틀리면 바로 빨갛게 표시되고, 맞힌 칸은 잠겨요.']);
+  if (st.timePenalty) out.push(['⏱️', '벌칙', '시간 벌칙: 틀릴 때마다 30초, 60초, 90초…씩 늘어나며 기록에 더해져요.']);
+  if (st.inputLock && st.reveal !== 'hidden') out.push(['🔒', '잠금', '입력 제한: 틀리면 20초 동안 숫자를 넣을 수 없어요.']);
+  if (isTeam(g)) out.push(['👥', `${st.team}팀`, `팀전 ${st.team}팀: 팀은 완성할 때까지 비밀이고, 숨은 공유 칸을 먼저 맞히면 팀원 판에도 채워져요.`]);
+  if (st.attack) out.push(['💥', '방해', isTeam(g) ? '방해 모드: 줄·박스를 완성하면 방해권을 얻고, 상대 팀 전원에게 보낼 수 있어요.' : '방해 모드: 줄·박스를 완성하면 방해권을 얻고, 나보다 앞선 사람 모두에게 보낼 수 있어요.']);
+  if (st.rankAlert) out.push(['📣', '알림', '중간 순위 알림: 누군가 절반을 채우면 그때 순위를 알려 줘요.']);
+  if (g.ghost) out.push(['👻', '고스트', `고스트: ${g.ghost.name}님의 기록과 같은 퍼즐로 겨뤄요.`]);
+  if (g.daily) {
+    out.push(g.daily.practice ? ['🏋️', '연습', '연습: 오늘의 퍼즐을 다시 풀어요. 기록에는 남지 않아요.'] : ['📅', '오늘의 도전', '오늘의 1위 탈환전: 하루 한 번, 기록이 오늘 순위에 올라가요.']);
+    if (g.daily.atk) out.push(['😈', '방해꾼', '방해 시간표: 어제 1위가 줄·박스를 완성한 시각마다 방해가 와요. 줄·박스를 완성하면 🛡️ 보호막이 충전돼 1번 막아 줘요.']);
+  }
+  return out;
+}
+function rulesHTML(g, big) {
+  return `<div class="rules ${big ? 'big' : ''}">${rulesOf(g).map(([ic, lb, tip]) => `<span class="rule" data-act="rule" data-tip="${esc(tip)}"><i>${ic}</i>${esc(lb)}</span>`).join('')}</div>`;
+}
 const pointsTable = n => n <= 1 ? [] : n === 2 ? [1] : (m => [3 * m, 2 * m, m])(Math.floor(n / 3));
 const roomCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[(Math.random() * A.length) | 0]; return s; };
 
@@ -1239,6 +1267,9 @@ function inkHTML() {
 function bigReversal(text, sub) {
   const el = document.createElement('div'); el.className = 'rev';
   el.innerHTML = `<b>${esc(text)}</b><span>${esc(sub)}</span>`;
+  // smaller, see-through, and dropped at a random spot so it doesn't sit on the same cells every time
+  el.style.left = (4 + Math.random() * 46) + '%'; el.style.top = (8 + Math.random() * 62) + '%';
+  el.style.setProperty('--rot', (Math.random() * 12 - 6).toFixed(1) + 'deg');
   $fx.appendChild(el); setTimeout(() => el.remove(), 1900);
 }
 function watchLead(g) {
@@ -1631,7 +1662,8 @@ function playersHTML(g) {
       const pct = v.state === 'done' ? 100 : Math.min(100, progressOf(g, v) / em(v) * 100);
       const st = v.state === 'done' ? fmt(((v.endAt || 0) - t0Of(g, v)) / 1000 + (hidden ? 0 : (v.penaltySec || 0))) : v.state === 'gaveup' ? '포기' : (hidden ? '' : '✕' + (v.mistakes || 0));
       const off = !S.local && v.state === 'playing' && !online(pid) ? ' style="opacity:.45"' : '';
-      return `<div class="lane"${off}><span class="ln ${pid === S.pid ? 'me' : ''}">${esc(v.name)}</span><div class="trk"><div class="runner ${v.state === 'done' ? 'done' : ''}" style="left:calc(${pct.toFixed(1)}% * .86)">${avHTML(pid === S.pid ? publicAv() : v.av, v.cs, 24)}</div></div><span class="ls">${st}</span></div>`;
+      const lk = v.state === 'playing' && (v.lockUntil || 0) > now();  // input lock after a wrong answer
+      return `<div class="lane"${off}><span class="ln ${pid === S.pid ? 'me' : ''}">${esc(v.name)}</span><div class="trk"><div class="runner ${v.state === 'done' ? 'done' : ''} ${lk ? 'locked' : ''}" style="left:calc(${pct.toFixed(1)}% * .86)">${avHTML(pid === S.pid ? publicAv() : v.av, v.cs, 24)}${lk ? `<span class="lkic">🔒</span><span class="lk" data-until="${v.lockUntil}">${Math.ceil((v.lockUntil - now()) / 1000)}</span>` : ''}</div></div><span class="ls">${st}</span></div>`;
     }).join('');
     return `<div class="card plist"><div class="muted" style="margin-bottom:4px">레이스</div>${lanes}</div>`;
   }
@@ -1674,12 +1706,13 @@ function viewPlay(g, p) {
     extra += `<div class="atk"><span>방해권: ${S.token ? ATK[S.token] : '없음 (줄·묶음 완성 시 획득)'}</span>${S.token ? (ahead ? `<button class="sm pri" data-act="attack">${btn}</button>` : `<span class="muted">${isTeam(g) ? '보낼 상대 없음' : '추월당하면 사용 가능'}</span>`) : ''}</div>`;
   }
   return `<div class="top"><div><span class="timer" id="timer">0:00</span><span class="pen" id="pen"></span></div>
-      <div><span class="muted">${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span> <button class="sm danger" data-act="giveup">포기</button></div></div>
+      <div><button class="sm danger" data-act="giveup">포기</button></div></div>
+    ${rulesHTML(g)}
     <div class="idle" id="idle"></div>${extra}
     <div class="playarea">
     <div style="position:relative">${boardHTML(p.board, puzOf(g, p), Object.assign({ sel: S.sel, hi, sol: instant ? S.solStr : null, click: true, fx: true }, bo))}${inkHTML()}</div>
     <div class="padwrap"><div class="pad ${fxActive('pad') ? 'mix' : ''}">${pad}</div><div class="lock" id="lock" style="display:none"></div></div>
-    <div class="cd" id="cd"><b id="cdN"></b><span>${LEVEL[g.settings.difficulty]} · ${instant ? '즉시' : '숨김'}</span><em>${esc(cdQuote(g))}</em></div></div>
+    <div class="cd" id="cd"><b id="cdN"></b>${rulesHTML(g, true)}<em>${esc(cdQuote(g))}</em></div></div>
     ${playersHTML(g)}`;
 }
 
@@ -1710,7 +1743,7 @@ function viewWatch(g, p) {
 
 function viewChoice(g) {
   return `<div class="card"><p><b>진행 중인 게임이 있습니다</b></p>
-    <p class="muted">${LEVEL[g.settings.difficulty]} · ${g.settings.reveal === 'instant' ? '즉시' : '숨김'} · 경과 <span id="elapsed"></span></p>
+    ${rulesHTML(g)}<p class="muted">경과 <span id="elapsed"></span></p>
     ${canLateJoin(g) ? '<p class="muted">지금 참여하면 내 시간은 참여한 순간부터 잽니다. 아무도 절반을 채우기 전까지만 참여할 수 있어요.</p>' : ''}
     ${Object.keys(g.players || {}).length >= MAX_PLAYERS || !canLateJoin(g) ? `<p class="muted">${Object.keys(g.players || {}).length >= MAX_PLAYERS ? `인원이 가득 찼습니다 (${MAX_PLAYERS}명).` : isTeam(g) ? '팀전은 중간 참여가 안 됩니다.' : g.settings.attack ? '방해 모드 게임은 중간 참여가 안 됩니다.' : '이미 절반 넘게 진행돼 중간 참여가 마감됐습니다.'} 관전하다가 다음 게임부터 자동으로 참여합니다.</p><button class="pri" data-act="watch" style="width:100%">관전</button></div>` :
     `<div class="row" style="margin-top:10px"><button class="pri" data-act="joinnow" style="flex:1">지금 참여</button><button data-act="watch" style="flex:1">관전</button></div></div>`}
@@ -1781,19 +1814,22 @@ function viewResults() {
     ${S.tab === 'this' ? pod : ''}${table}</div>${extra}${bottom}`;
 }
 function podiumHTML(vg, res) {
+  // all blocks start level, then rise slowly to their place and stop (taller ones keep going longer);
+  // the start time is kept per game so redraws (chat bubbles etc.) continue the motion instead of restarting it
+  S.podT = S.podT || {}; const el = Date.now() - (S.podT[S.viewGameId] = S.podT[S.viewGameId] || Date.now());
   const av = pid => avHTML(pid === S.pid ? publicAv() : vg.players?.[pid]?.av, vg.players?.[pid]?.cs, 44);
-  const col = (who, label, h, color, d) => `<div class="col">${who.map(([pid, r]) => `<div class="av" style="animation-delay:${d + .5}s">${av(pid)}</div><div class="nm">${esc(r.name)}</div>`).join('')}
-    <div class="blk" style="height:${h}px;background:${color};animation-delay:${d}s">${label}</div></div>`;
+  const blk = (label, h, color) => `<div class="blk" style="--h:${h}px;--d:${(0.6 + h / 40).toFixed(2)}s;background:${color};animation-delay:-${el}ms">${label}</div>`;
+  const col = (who, label, h, color) => `<div class="col">${who.map(([pid, r]) => `<div class="av">${av(pid)}</div><div class="nm">${esc(r.name)}</div>`).join('')}${blk(label, h, color)}</div>`;
   if (isTeam(vg)) {
     const win = Object.entries(res).filter(([, r]) => r.won);
     if (!win.length) return '';
-    return `<div class="pod"><div class="col" style="width:80%">${`<div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">${win.map(([pid, r]) => `<div style="text-align:center"><div class="av" style="animation-delay:.6s">${av(pid)}</div><div class="nm">${esc(r.name)}</div></div>`).join('')}</div>`}
-      <div class="blk" style="height:56px;background:#d4a017">${win[0][1].team}팀 승리</div></div></div>`;
+    return `<div class="pod"><div class="col" style="width:80%">${`<div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">${win.map(([pid, r]) => `<div style="text-align:center"><div class="av">${av(pid)}</div><div class="nm">${esc(r.name)}</div></div>`).join('')}</div>`}
+      ${blk(win[0][1].team + '팀 승리', 56, '#d4a017')}</div></div>`;
   }
   const done = Object.entries(res).filter(([, r]) => r.state === 'done').sort((a, b) => a[1].rank - b[1].rank);
   if (done.length < 2) return '';
   const [a, b2, c] = [done[0], done[1], done[2]];
-  return `<div class="pod">${col([b2], '2', 50, '#9aa3ad', .25)}${col([a], '1', 72, '#d4a017', .5)}${c ? col([c], '3', 34, '#b0703c', 0) : '<div class="col"></div>'}</div>`;
+  return `<div class="pod">${col([b2], '2', 50, '#9aa3ad')}${col([a], '1', 72, '#d4a017')}${c ? col([c], '3', 34, '#b0703c') : '<div class="col"></div>'}</div>`;
 }
 
 function teamTableHTML(vg, res) {
@@ -1816,19 +1852,26 @@ function politeHTML() {
 // ---------- quick chat (waiting room / results only) ----------
 // One bubble per person at rooms/{room}/chat/{pid}. Normal lines vanish after CHAT_MS;
 // "준비 완료" stays until the next game starts, a new line replaces it, or the sender disconnects.
-const CHAT_MS = 8000, CHAT_GAP = 2000, READY = '준비 완료';
+const CHAT_MS = 8000, CHAT_GAP = 1000, READY = '준비 완료';
 const CHAT_QUICK = ['한 판 더?', '잠깐만요!', 'ㅋㅋㅋ', '졌다…', READY];
 async function sendChat(text) {
   text = String(text || '').trim().slice(0, 60);
-  if (!text || !S.room || S.local) return;
-  if (Date.now() - (S.chatAt || 0) < CHAT_GAP) return toast('잠깐만요, 너무 빨라요');
+  if (!text || !S.room || S.local) return false;
+  if (Date.now() - (S.chatAt || 0) < CHAT_GAP) { toast('잠깐만요, 너무 빨라요'); return false; }
   S.chatAt = Date.now();
   const r = ref(db, `rooms/${S.room}/chat/${S.pid}`), mine = S.chatAt, ready = text === READY;
   try {
     await onDisconnect(r).remove();
     await set(r, { t: text, at: serverTimestamp(), ...(ready ? { ready: true } : {}) });
-  } catch (e) { return toast('보내지 못했어요'); }
+  } catch (e) { toast('보내지 못했어요'); return false; }
   if (!ready) setTimeout(() => { if (S.chatAt === mine) remove(r).catch(() => {}); }, CHAT_MS);
+  return true;
+}
+// send what's in the box; the text is cleared only once it actually went out
+async function sendChatBox() {
+  const i = document.getElementById('chatIn'); if (!i) return;
+  const v = i.value;
+  if (await sendChat(v)) { const n = document.getElementById('chatIn'); if (n && n.value === v) n.value = ''; }
 }
 function chatLine(pid, c, g) {
   if (!c) return null;
@@ -1851,7 +1894,7 @@ function lobbyHTML() {
     <div class="chips" style="margin-top:6px">${CHAT_QUICK.map(q => `<span class="chip" data-act="chatq" data-v="${esc(q)}">${esc(q)}</span>`).join('')}</div></div>`;
 }
 document.addEventListener('keydown', e => {
-  if (e.target?.id === 'chatIn' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const v = e.target.value; e.target.value = ''; sendChat(v); }
+  if (e.target?.id === 'chatIn' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendChatBox(); }
 });
 
 function presenceHTML() {
@@ -1889,6 +1932,9 @@ function render() {
 function tick() {
   const eb = document.getElementById('emobar');
   if (eb) eb.classList.toggle('cool', Date.now() - S.emoAt < emoCool());
+  let lkDone = false;
+  document.querySelectorAll('.lk').forEach(x => { const l = +x.dataset.until - now(); if (l <= 0) lkDone = true; else x.textContent = Math.ceil(l / 1000); });
+  if (lkDone && !S.lkR) { S.lkR = true; setTimeout(() => { S.lkR = false; render(); }, 0); }
   document.querySelectorAll('.grace').forEach(x => { const left = GRACE - (now() - +x.dataset.ls); x.textContent = left > 0 ? '연결 끊김 ' + fmt(left / 1000) : '연결 끊김'; });
   if (S.leaving) return;
   netBanner(); syncWake();
@@ -1948,7 +1994,8 @@ $app.addEventListener('click', e => {
   else if (a === 'tab') { S.tab = el.dataset.v; render(); }
   else if (a === 'replay') openReplay(S.viewGameId, el.dataset.pid);
   else if (a === 'emo') sendEmote(el.dataset.e);
-  else if (a === 'chat') { const i = document.getElementById('chatIn'); const v = i?.value || ''; if (i) i.value = ''; sendChat(v); }
+  else if (a === 'rule') toast(el.dataset.tip);
+  else if (a === 'chat') sendChatBox();
   else if (a === 'chatq') sendChat(el.dataset.v);
   else if (a === 'attack') sendAttack();
 });
