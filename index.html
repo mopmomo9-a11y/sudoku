@@ -5,6 +5,15 @@
 <meta name="color-scheme" content="light">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>스도쿠 대전</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#2b3a55">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="스도쿠">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 <style>
 :root{color-scheme:light;--bg:#f5f4f1;--card:#fff;--tx:#2a2927;--tx2:#6e6c66;--bd:#dad8d2;--bd2:#77756f;--ac:#2b3a55;--acbg:#e8ecf3;--same:#d3dae6;--peer:#efeeea;--dg:#c0392b;--dgbg:#f8e5e2;--ok:#4a4945;--btn:#2b3a55;--onbtn:#fff;--tm:#3e8e7e;--tmbg:#ddf0ea;--tmtx:#1e5c50;--gvbg:#fcefc7;--gvtx:#6b5200}
 *{box-sizing:border-box}
@@ -96,6 +105,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .ink{position:absolute;pointer-events:none;border-radius:50%;background:radial-gradient(circle,#111 0 45%,rgba(17,17,17,.85) 55%,rgba(17,17,17,0) 72%);animation:inkfade 3.2s ease-in forwards;z-index:2}
 @keyframes inkfade{0%{opacity:0;transform:scale(.6)}10%{opacity:.92;transform:scale(1)}75%{opacity:.85}100%{opacity:0}}
 #fx{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+#onl{position:fixed;left:0;right:0;top:0;z-index:20;background:var(--ok);color:#fff;text-align:center;font-size:13px;font-weight:600;padding:6px 8px}#onl button{margin-left:6px}
 #net{position:fixed;left:0;right:0;top:0;z-index:20;background:var(--dg);color:#fff;text-align:center;font-size:13px;font-weight:600;padding:6px 8px}
 .lane{display:flex;align-items:center;gap:6px;padding:3px 0}
 .lane .ln{width:64px;flex-shrink:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -540,27 +550,71 @@ const roomLink = () => location.origin + location.pathname + '?room=' + S.room;
 
 // ---------- auth & identity ----------
 let booted = false;
-onAuthStateChanged(auth, async u => {
-  if (!u) { try { await signInAnonymously(auth); } catch (e) { $app.innerHTML = '<p class="err">로그인 실패: ' + esc(e.message) + '</p>'; } return; }
+// ---------- offline start ----------
+// My profile is also kept on the phone. If the server can't be reached when the app opens,
+// it starts from that copy in offline mode, where only solo play is available.
+const ME_KEY = 'sudoku_me';
+const saveMe = () => { try { localStorage.setItem(ME_KEY, JSON.stringify({ uid: S.uid, pid: S.pid, name: S.name, avatar: S.avatar, career: S.career, badges: S.badges })); } catch (e) {} };
+const loadMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY) || 'null'); } catch (e) { return null; } };
+const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+function offlineBoot() {
   if (booted) return; booted = true;
+  const me = loadMe();
+  if (!me?.pid || !me?.name) {
+    $app.innerHTML = `<h1>스도쿠 대전</h1><div class="card"><p><b>인터넷 연결이 필요해요</b></p><p class="muted">처음 한 번은 인터넷이 연결된 상태로 열어야 해요. 그 뒤로는 오프라인에서도 혼자 하기를 할 수 있어요.</p><button class="pri" onclick="location.reload()" style="width:100%">다시 시도</button></div>`;
+    return;
+  }
+  Object.assign(S, { uid: me.uid, pid: me.pid, name: me.name, avatar: me.avatar || null, career: me.career || null, badges: me.badges || {}, offline: true });
+  boot();
+}
+setTimeout(() => { if (!booted && (!navigator.onLine || loadMe())) offlineBoot(); }, navigator.onLine ? 7000 : 800);
+onAuthStateChanged(auth, async u => {
+  if (!u) {
+    if (!navigator.onLine) return offlineBoot();
+    try { await signInAnonymously(auth); } catch (e) { if (loadMe()) return offlineBoot(); $app.innerHTML = '<p class="err">로그인 실패: ' + esc(e.message) + '</p>'; }
+    return;
+  }
+  if (booted) return;
   S.uid = u.uid;
   try {
-    S.pid = (await get(ref(db, `users/${u.uid}`))).val();
-    if (S.pid) S.name = (await get(ref(db, `players/${S.pid}/name`))).val();
-    if (S.pid) S.avatar = (await get(ref(db, `players/${S.pid}/avatar`))).val() || null;
-    if (S.pid) S.career = (await get(ref(db, `career/${S.pid}`))).val() || null;
-    if (S.pid) S.badges = (await get(ref(db, `players/${S.pid}/badges`))).val() || {};
-    if (S.pid && S.name) syncGoogleFlag();
-  } catch (e) { S.pid = null; }
+    const rd = path => within(get(ref(db, path)), 6000).then(x => x.val());
+    const pid = await rd(`users/${u.uid}`);
+    if (booted) return;
+    S.pid = pid;
+    if (S.pid) S.name = await rd(`players/${S.pid}/name`);
+    if (S.pid) S.avatar = (await rd(`players/${S.pid}/avatar`)) || null;
+    if (S.pid) S.career = (await rd(`career/${S.pid}`)) || null;
+    if (S.pid) S.badges = (await rd(`players/${S.pid}/badges`)) || {};
+    if (booted) return;
+    booted = true;
+    if (S.pid && S.name) { syncGoogleFlag(); saveMe(); setInterval(() => { if (!S.offline && S.pid) saveMe(); }, 60000); }
+  } catch (e) {
+    const me = loadMe();
+    if (me?.pid && (!me.uid || me.uid === u.uid)) return offlineBoot();
+    if (booted) return; booted = true; S.pid = null;
+  }
   boot();
 });
 
 function boot() {
+  if (S.offline) {
+    if (S.local && !S.daily) return enterLocal();
+    if (S.daily || S.room) history.replaceState(null, '', location.pathname);
+    return renderOffline();
+  }
   if (!S.pid || !S.name) return renderIdentity();
   flushPending();
   if (S.local) return enterLocal();
   if (!S.room) return renderHome();
   enterRoom();
+}
+
+function renderOffline() {
+  const n = pendingList().filter(x => x.pid === S.pid).length;
+  $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avHTML(publicAv(), cumStage(S.career), 40)}</div>
+    <div class="card"><p><b>📴 오프라인 모드</b></p><p class="muted">인터넷이 없어서 혼자 하기만 할 수 있어요. 푼 기록은 휴대폰에 보관했다가 연결되면 자동으로 올라가요.${n ? ` (보관 중 ${n}판)` : ''}</p>
+      <a href="?solo" class="btnlink"><button class="pri" style="width:100%;padding:13px">혼자 하기</button></a></div>
+    <div class="card muted" style="font-size:13px">방 만들기 · 오늘의 1위 탈환전 · 순위 · 채팅은 인터넷이 연결되면 쓸 수 있어요.<br><button style="margin-top:8px;width:100%" onclick="location.reload()">다시 연결해 보기</button></div>`;
 }
 
 // new players can only sign up through the link of a room that is still open
@@ -1386,7 +1440,15 @@ async function flushPending() {
   try { localStorage.setItem(PKEY, JSON.stringify(left.concat(pendingList().slice(list.length)))); } catch (e) {}
   flushing = false;
 }
-fbOnValue(fbRef(db, '.info/connected'), s => { if (s.val()) setTimeout(flushPending, 1500); });
+fbOnValue(fbRef(db, '.info/connected'), s => {
+  if (!s.val()) return;
+  setTimeout(flushPending, 1500);
+  if (S.offline && !document.getElementById('onl')) {
+    const el = document.createElement('div'); el.id = 'onl';
+    el.innerHTML = '인터넷이 연결됐어요 <button class="sm" onclick="location.reload()">모든 기능 쓰기</button>';
+    document.body.appendChild(el);
+  }
+});
 
 async function finalize(gid) {
   touchRoom();
