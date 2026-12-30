@@ -956,6 +956,18 @@ async function settleDaily() {
     }
   } catch (e) {}
 }
+// admin: give someone today's attempt back (e.g. their run got stuck as "도전 중")
+$ov.addEventListener('click', async e => {
+  const el = e.target.closest('[data-drst]'); if (!el || !isAdmin()) return;
+  const pid = el.dataset.drst, k = el.dataset.k, day = dayKey();
+  if (!confirm(`${el.dataset.nm}님에게 오늘 ${dName(k)} 도전 기회를 돌려줄까요?\n도전·포기 기록이 지워지고 다시 도전할 수 있어요.`)) return;
+  try {
+    await remove(ref(db, `daily/${day}/${k}/tries/${pid}`));
+    await remove(ref(db, `daily/${day}/${k}/quit/${pid}`)).catch(() => {});
+    toast(`${el.dataset.nm}님에게 기회를 돌려줬어요`);
+    openDaily(k, (await get(ref(db, `daily/${day}/${k}`))).val());
+  } catch (err) { toast('돌려주지 못했어요. 규칙이 게시됐는지 확인해 주세요'); }
+});
 async function openDaily(df, d) {
   const runs = Object.entries(d?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
   // tried today but no finished run: gave up, or still playing
@@ -965,7 +977,7 @@ async function openDaily(df, d) {
   const hist = Object.values(d?.hist || {}).sort((a, b) => a.at - b.at);
   $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${dName(df)} 순위</b><button class="sm" data-rp="close">닫기</button></div>
     ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(r.name)}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
-    ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span></div>`).join('')}` : ''}
+    ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span>${isAdmin() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
     ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(h.name)}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
   $ov.style.display = 'block';
 }
@@ -1521,29 +1533,43 @@ function queueUpload(gid, results) {
   flushPending();
 }
 let flushing = false;
+// Upload finished solo/daily games. Each step is checked before it runs, so an upload cut off halfway
+// (app closed right after finishing) simply continues next time instead of failing forever:
+//   1) the daily-ranking run (most important), 2) the game itself for replays and recent games.
 async function flushPending() {
   if (flushing || !S.pid) return;
   const list = pendingList(); if (!list.length) return;
   flushing = true;
-  const left = [];
+  const save = () => { try { localStorage.setItem(PKEY, JSON.stringify(list.filter(it => !it.ok).concat(pendingList().slice(list.length)))); } catch (e) {} };
   for (const it of list) {
-    if (it.pid !== S.pid) { left.push(it); continue; }
+    if (it.pid !== S.pid || it.ok) continue;
     try {
-      const pay = Object.assign({}, it.pay);
-      const room = (await fbGet(fbRef(db, `rooms/${it.room}`))).val();
-      if (room) for (const k of ['createdAt', 'solo', 'closedAt']) delete pay[`rooms/${it.room}/${k}`];  // a later game of the same solo session
-      await fbUpdate(fbRef(db), pay);
-      if (it.daily) {
+      if (it.daily && !it.dailyOk) {
         const d = it.daily, base = `daily/${d.day}/${d.diff}`;
-        const tr = await fbRunTransaction(fbRef(db, `${base}/runs/${it.pid}`), cur => (!cur || d.v.totalSec < cur.totalSec) ? d.v : undefined);
+        const tr = await within(fbRunTransaction(fbRef(db, `${base}/runs/${it.pid}`), cur => (!cur || d.v.totalSec < cur.totalSec) ? d.v : undefined), 10000);
         if (tr.committed) {
           const b = bestRun((await fbGet(fbRef(db, `${base}/runs`))).val());
-          if (b && b[0] === it.pid) { await fbPush(fbRef(db, `${base}/hist`), { pid: it.pid, name: d.v.name, totalSec: d.v.totalSec, pureSec: d.v.pureSec, at: d.v.at }); giveBadges(['retake']); }
+          if (b && b[0] === it.pid) {
+            const h = { pid: it.pid, name: d.v.name, totalSec: d.v.totalSec, at: d.v.at };
+            if (typeof d.v.pureSec === 'number') h.pureSec = d.v.pureSec;
+            await fbPush(fbRef(db, `${base}/hist`), h).catch(() => {});
+            giveBadges(['retake']);
+          }
         }
+        it.dailyOk = true; save();
       }
-    } catch (e) { left.push(it); }
+      const gid = Object.keys(it.pay).map(k => k.match(/^games\/[^/]+\/([^/]+)$/)?.[1]).find(Boolean);
+      const has = gid ? (await within(fbGet(fbRef(db, `games/${it.room}/${gid}`)), 10000)).exists() : false;
+      if (!has) {
+        const pay = Object.assign({}, it.pay);
+        const room = (await within(fbGet(fbRef(db, `rooms/${it.room}`)), 10000)).val();
+        if (room) for (const k of ['createdAt', 'solo', 'closedAt']) delete pay[`rooms/${it.room}/${k}`];  // a later game of the same solo session
+        await within(fbUpdate(fbRef(db), pay), 15000);
+      }
+      it.ok = true; save();
+    } catch (e) { console.warn('upload later', e?.message || e); }
   }
-  try { localStorage.setItem(PKEY, JSON.stringify(left.concat(pendingList().slice(list.length)))); } catch (e) {}
+  save();
   flushing = false;
 }
 fbOnValue(fbRef(db, '.info/connected'), s => {
@@ -1948,7 +1974,7 @@ function viewResults() {
   let bottom;
   if (claim && claim.pid === S.pid && S.setup) bottom = setupHTML();
   else if (claim && claim.pid !== S.pid) bottom = `<div class="card muted">${esc(claim.name)}님이 새 게임을 준비 중입니다…</div>`;
-  else if (S.daily) bottom = `<a href="${location.pathname}" class="btnlink"><button class="pri" style="width:100%;padding:13px">메인으로</button></a>`;
+  else if (S.daily) bottom = `<button class="pri" data-act="dhome" style="width:100%;padding:13px">메인으로</button>`;
   else bottom = `<button class="pri" data-act="new" style="width:100%;padding:13px">새 게임</button>`;
   const extra = S.solo ? '' : lobbyHTML() + politeHTML();
   if (!fins.length) return `<div class="card"><p><b>첫 게임을 시작하세요</b></p><p class="muted">${S.solo ? '새 게임을 눌러 시작하세요.' : '링크를 복사해 친구에게 보내고, 모두 들어오면 새 게임을 누르세요.'}</p></div>
@@ -2241,6 +2267,7 @@ $app.addEventListener('click', e => {
   else if (a === 'chat') sendChatBox();
   else if (a === 'chatq') sendChat(el.dataset.v);
   else if (a === 'invite') sendInvite();
+  else if (a === 'dhome') { el.disabled = true; el.textContent = '기록 올리는 중…'; (async () => { const t0 = Date.now(); while (flushing && Date.now() - t0 < 4000) await new Promise(r => setTimeout(r, 200)); S.leaving = true; location.href = location.pathname; })(); }
   else if (a === 'attack') sendAttack();
 });
 document.addEventListener('click', e => {
