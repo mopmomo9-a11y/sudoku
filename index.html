@@ -784,19 +784,26 @@ async function renameMe() {
   const nn = (prompt('새 닉네임을 입력하세요 (12자 이내)', S.name) || '').trim().slice(0, 12);
   if (!nn || nn === S.name) return;
   if (/[.#$\[\]\/]/.test(nn)) return alert('닉네임에 . # $ [ ] / 는 쓸 수 없습니다');
-  const old = S.name, rooms = Object.keys((await get(ref(db, `players/${S.pid}/rooms`))).val() || {}), clash = [];
+  toast('닉네임 바꾸는 중…');
+  const old = S.name, clash = [];
   try {
-    for (const r of rooms) {
+    // name tags only matter in shared rooms (5-letter codes); solo/daily rooms ("S" + 5) are skipped
+    const rooms = Object.keys((await within(get(ref(db, `players/${S.pid}/rooms`)), 8000)).val() || {}).filter(r => r.length === 5);
+    await Promise.all(rooms.map(async r => {
       const owner = (await get(ref(db, `names/${r}/${nn}`))).val();
-      if (owner && owner !== S.pid) { clash.push(r); continue; }
-      if (!owner) await set(ref(db, `names/${r}/${nn}`), S.pid);
+      if (owner && owner !== S.pid) { clash.push(r); return; }
+      if (!owner) await set(ref(db, `names/${r}/${nn}`), S.pid).catch(() => {});
       if ((await get(ref(db, `names/${r}/${old}`))).val() === S.pid) await remove(ref(db, `names/${r}/${old}`)).catch(() => {});
-    }
-    await set(ref(db, `players/${S.pid}/name`), nn);
-    S.name = nn;
+    }));
+    await within(set(ref(db, `players/${S.pid}/name`), nn), 8000);
+    S.name = nn; saveMe();
+    // show the new name in this week's / this year's rankings right away
+    for (const path of [`stats/${weekKey()}/${S.pid}`, `statsY/${thisYear()}/${S.pid}`, `medals/${wkKeyAt(0)}/${S.pid}`, `medalsY/${thisYear()}/${S.pid}`])
+      get(ref(db, `${path}/name`)).then(x => { if (x.exists()) set(ref(db, `${path}/name`), nn).catch(() => {}); }).catch(() => {});
+    if (S.pRef) update(S.pRef, { name: nn }).catch(() => {});
     toast('닉네임을 바꿨습니다');
     if (clash.length) alert(`방 ${clash.join(', ')}에는 같은 닉네임이 이미 있어서, 그 방에 들어갈 때 다른 닉네임을 정하게 됩니다.`);
-  } catch (e) { alert('닉네임 변경 실패: ' + (e.code || e.message)); }
+  } catch (e) { alert('닉네임 변경 실패: ' + (e.code || e.message) + '\n인터넷 연결을 확인하고 다시 해 주세요.'); }
 }
 
 function renderHome() {
