@@ -95,7 +95,18 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .dcell{flex:1;min-width:0;background:var(--peer);border-radius:8px;padding:5px 7px}
 .dcell .dtop{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}.dcell .dtop button{padding:2px 9px}
 .dline{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rktabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px}.rktabs .chip{white-space:nowrap}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--peer);border-radius:9px;padding:3px;gap:3px}
+.seg span{text-align:center;padding:6px 0;border-radius:7px;font-size:13px;color:var(--tx2);cursor:pointer}
+.seg span.on{background:var(--card);color:var(--tx);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.seg.mini{width:108px;padding:2px;gap:2px}.seg.mini span{padding:3px 0;font-size:12px}
+.lvc{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0 0}
+.lvc span{padding:3px 11px;border-radius:12px;border:1px solid var(--bd);font-size:12px;color:var(--tx2);cursor:pointer}
+.lvc span.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.rkp{display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px}
+.rkp .nav{display:flex;align-items:center;gap:8px;font-size:13px}
+.rkp .nv{width:26px;height:26px;border-radius:13px;padding:0;font-size:11px}.rkp .nv:disabled{opacity:.35}
+.rkr{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--peer)}
+.rkr .n{width:16px;color:var(--tx2);font-size:13px}.rkr .nm{flex:1;min-width:0;font-size:14px}.rkr .nm.me{font-weight:700;color:var(--ac)}.rkr .md{font-size:13px;white-space:nowrap}
 .drow:first-of-type{border-top:0}.dname{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .btnlink{text-decoration:none;display:block}
 .ghost .gb{display:flex;align-items:center;gap:6px}
@@ -790,7 +801,7 @@ async function renameMe() {
 
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
-  const H = { rooms: {}, stats: {}, bdg: {}, rk: { tab: 'battle', wk: 0 }, cache: {} };
+  const H = { rooms: {}, stats: {}, bdg: {}, rk: { tab: 'battle', lv: 'all', wk: 0 }, cache: {} };
   const draw = () => {
     const live = Object.entries(H.rooms).filter(([, r]) => !r.solo && r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000)
       .sort((a, b) => b[1].online - a[1].online);
@@ -826,6 +837,8 @@ function renderHome() {
     if (a === 'google') { S.onGoogle = draw; linkGoogle(); return; }
     if (a === 'rename') { await renameMe(); draw(); return; }
     if (a === 'rkt') { H.rk.tab = el.dataset.v; rankLoad(H, draw); draw(); return; }
+    if (a === 'rkl') { H.rk.lv = el.dataset.v; draw(); return; }
+    if (a === 'rky') { H.rk.wk = el.dataset.v === 'year' ? 'year' : 0; rankLoad(H, draw); draw(); return; }
     if (a === 'rkw') { const v = el.dataset.v; H.rk.wk = v === 'year' ? 'year' : v === 'week' ? 0 : Math.max(0, Math.min(rankMaxBack(), (H.rk.wk === 'year' ? 0 : H.rk.wk) + +v)); rankLoad(H, draw); draw(); return; }
     if (a === 'drank') { openDaily(el.dataset.v, H.day?.[el.dataset.v]); return; }
     if (a === 'yrp') {  // only yesterday's winner can be replayed, so today's answer stays secret
@@ -883,10 +896,11 @@ function rankLoad(H, draw) {
   get(ref(db, path)).then(x => { H.cache[path] = { at: Date.now(), v: x.val() || {} }; draw(); }).catch(() => {});
 }
 function rankCard(H, liveBattleHTML) {
-  const tabs = [['battle', '대전 점수'], ...DAILY.map(df => [df, DLABEL[df]]), ['all', '탈환 전체']];
-  const y = H.rk.wk === 'year', path = rankPath(H), data = path ? H.cache[path]?.v : null;
+  // two views: battle points, or 1st-place-retake medals (by level); period: a week (◀ ▶) or this year
+  const battle = H.rk.tab === 'battle', y = H.rk.wk === 'year', path = rankPath(H), data = path ? H.cache[path]?.v : null;
+  const row = (i, pid, r, right) => `<div class="rkr"><span class="n">${i + 1}</span>${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(r.name)}</span>${right}</div>`;
   let body;
-  if (H.rk.tab === 'battle') {
+  if (battle) {
     if (!path) body = liveBattleHTML;
     else if (!data) body = '<p class="muted">불러오는 중…</p>';
     else {
@@ -895,23 +909,22 @@ function rankCard(H, liveBattleHTML) {
         st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)} ${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins || 0}</td><td class="r">${r.played || 0}</td></tr>`).join('') + '</table>'
         : '<p class="muted">이 기간 대전 기록이 없어요.</p>';
     }
-  } else {
-    if (!data) body = '<p class="muted">불러오는 중…</p>';
-    else {
-      const lv = H.rk.tab, m = r => lv === 'all' ? DAILY.reduce((a, df) => ({ g: a.g + (r[df]?.g || 0), s: a.s + (r[df]?.s || 0) }), { g: 0, s: 0 }) : { g: r[lv]?.g || 0, s: r[lv]?.s || 0 };
-      const st = Object.entries(data).map(([pid, r]) => [pid, r, m(r)]).filter(x => x[2].g + x[2].s > 0).sort((a, b) => b[2].g - a[2].g || b[2].s - a[2].s).slice(0, 30);
-      body = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">🥇 1위</td><td class="r">🥈 2위</td></tr>' +
-        st.map(([pid, r, c], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)} ${esc(r.name)}</td><td class="r">${c.g}</td><td class="r">${c.s}</td></tr>`).join('') + '</table>'
-        : '<p class="muted">이 기간 메달 기록이 없어요. 메달은 하루가 끝나면 세트별 최종 1·2위에게 정산돼요.</p>';
-    }
+  } else if (!data) body = '<p class="muted">불러오는 중…</p>';
+  else {
+    const lv = H.rk.lv, m = r => lv === 'all' ? DAILY.reduce((a, df) => ({ g: a.g + (r[df]?.g || 0), s: a.s + (r[df]?.s || 0) }), { g: 0, s: 0 }) : { g: r[lv]?.g || 0, s: r[lv]?.s || 0 };
+    const st = Object.entries(data).map(([pid, r]) => [pid, r, m(r)]).filter(x => x[2].g + x[2].s > 0).sort((a, b) => b[2].g - a[2].g || b[2].s - a[2].s).slice(0, 30);
+    body = st.length ? st.map(([pid, r, c], i) => row(i, pid, r, `<span class="md">${[c.g ? `🥇 ${c.g}` : '', c.s ? `🥈 ${c.s}` : ''].filter(Boolean).join(' · ')}</span>`)).join('')
+      : '<p class="muted">이 기간 메달 기록이 없어요.</p>';
+    body += '<p class="muted" style="font-size:11px;margin:8px 0 0">메달은 하루가 끝나면 세트별 최종 1·2위에게 정산돼요</p>';
   }
   const wk = y ? 0 : H.rk.wk, maxB = rankMaxBack();
-  const period = `<div class="row" style="margin:6px 0 8px;gap:6px">
-      <button class="sm" data-h="rkw" data-v="1" ${y || wk >= maxB ? 'disabled' : ''}>◀</button>
-      <span style="flex:1;text-align:center;font-size:13px">${y ? `${thisYear()}년 누적` : (wk === 0 ? '이번 주 ' : '') + wkLabelAt(wk)}</span>
-      <button class="sm" data-h="rkw" data-v="-1" ${y || wk === 0 ? 'disabled' : ''}>▶</button>
-      <button class="sm ${y ? 'pri' : ''}" data-h="rkw" data-v="${y ? 'week' : 'year'}">${y ? '주간 보기' : '올해 누적'}</button></div>`;
-  return `<div class="card"><div class="chips rktabs">${tabs.map(([k, l]) => `<span class="chip ${H.rk.tab === k ? 'on' : ''}" data-h="rkt" data-v="${k}">${l}</span>`).join('')}</div>${period}${body}</div>`;
+  const nav = y ? `<b>${thisYear()}년 누적</b>` : `<button class="nv" data-h="rkw" data-v="1" ${wk >= maxB ? 'disabled' : ''} aria-label="지난 주">◀</button><b>${wkLabelAt(wk)}</b><button class="nv" data-h="rkw" data-v="-1" ${wk === 0 ? 'disabled' : ''} aria-label="다음 주">▶</button>`;
+  const lvs = [['all', '전체'], ['normal', '보통'], ['hard', '어려움'], ['expert', '최상'], ['hardatk', '방해']];
+  return `<div class="card"><div style="font-weight:600;margin-bottom:8px">🏆 순위</div>
+    <div class="seg"><span class="${battle ? 'on' : ''}" data-h="rkt" data-v="battle">대전 점수</span><span class="${battle ? '' : 'on'}" data-h="rkt" data-v="medal">1위 탈환전</span></div>
+    ${battle ? '' : `<div class="lvc">${lvs.map(([k, l]) => `<span class="${H.rk.lv === k ? 'on' : ''}" data-h="rkl" data-v="${k}">${l}</span>`).join('')}</div>`}
+    <div class="rkp"><div class="nav">${nav}</div><div class="seg mini"><span class="${y ? '' : 'on'}" data-h="rky" data-v="week">주간</span><span class="${y ? 'on' : ''}" data-h="rky" data-v="year">올해</span></div></div>
+    ${body}</div>`;
 }
 
 // ---------- medals ----------
