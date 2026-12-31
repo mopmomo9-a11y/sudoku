@@ -1001,9 +1001,11 @@ async function settleDaily() {
     }
   } catch (e) {}
 }
-// admin: give someone today's attempt back (e.g. their run got stuck as "도전 중")
+// admin: give someone today's attempt back (e.g. their run got stuck as "도전 중"); hidden unless turned on in the profile
+const ADM_RETRY = 'sudoku_adm_retry';
+const admRetry = () => { try { return localStorage.getItem(ADM_RETRY) === '1'; } catch (e) { return false; } };
 $ov.addEventListener('click', async e => {
-  const el = e.target.closest('[data-drst]'); if (!el || !isAdmin()) return;
+  const el = e.target.closest('[data-drst]'); if (!el || !isAdmin() || !admRetry()) return;
   const pid = el.dataset.drst, k = el.dataset.k, day = dayKey();
   if (!confirm(`${el.dataset.nm}님에게 오늘 ${dName(k)} 도전 기회를 돌려줄까요?\n도전·포기 기록이 지워지고 다시 도전할 수 있어요.`)) return;
   try {
@@ -1024,7 +1026,7 @@ async function openDaily(df, d) {
   $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${dName(df)} 순위</b><button class="sm" data-rp="close">닫기</button></div>
     ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
     ${meas.length ? `<div class="muted" style="margin:10px 0 4px">📏 측정 기록 (1위 양보 · 순위 제외)</div>${meas.map(([pid, r]) => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span><span class="muted">${runTime(r)} · ${clock(r.at)}</span></div>`).join('')}` : ''}
-    ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span>${isAdmin() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
+    ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span>${isAdmin() && admRetry() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
     ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
   $ov.style.display = 'block';
 }
@@ -2439,7 +2441,7 @@ function drawProfile() {
       <button data-pf="name">닉네임 변경</button>
       <button data-pf="recs" class="${v === 'recs' ? 'on' : ''}">내 기록</button>
       <button data-pf="invtog">📣 방 초대 알림 ${invOff() ? '꺼짐' : '켜짐'}</button>
-    </div>${isAdmin() ? `<div class="pfmenu adm" style="margin-top:-6px"><button data-pf="admin" class="${v === 'admin' ? 'on' : ''}" style="grid-column:1/-1">사용자 관리</button></div>` : ''}
+    </div>${isAdmin() ? `<div class="pfmenu adm" style="margin-top:-6px"><button data-pf="admin" class="${v === 'admin' ? 'on' : ''}">사용자 관리</button><button data-pf="retrytog">🎟️ 기회 돌려주기 ${admRetry() ? '켜짐' : '꺼짐'}</button></div>` : ''}
     <div id="pfBody">${v === 'avatar' ? avatarGrid() : v === 'recs' || v === 'admin' ? '<p class="muted">불러오는 중…</p>' : ''}</div></div>`;
 }
 function avatarGrid() {
@@ -2502,6 +2504,7 @@ $ov.addEventListener('click', async e => {
   else if (a === 'pick') pickAvatar(el.dataset.v);
   else if (a === 'link') { S.pf = null; S.onGoogle = () => { S.redraw?.(); openProfile(); }; linkGoogle(); }
   else if (a === 'unlink') unlinkGoogle();
+  else if (a === 'retrytog') { try { localStorage.setItem(ADM_RETRY, admRetry() ? '0' : '1'); } catch (e) {} toast(admRetry() ? '오늘 순위에 [기회 돌려주기] 버튼을 보여 줘요' : '[기회 돌려주기] 버튼을 숨겼어요'); drawProfile(); }
   else if (a === 'invtog') { try { localStorage.setItem(INV_OFF, invOff() ? '0' : '1'); } catch (e) {} toast(invOff() ? '방 초대 알림을 껐어요' : '방 초대 알림을 켰어요'); drawProfile(); invTick(); }
   else if (a === 'admin') { S.pf.view = S.pf.view === 'admin' ? null : 'admin'; drawProfile(); if (S.pf.view === 'admin') showAdmin(); }
   else if (a === 'delp') { if (isAdmin()) deletePlayer(el.dataset.pid); }
