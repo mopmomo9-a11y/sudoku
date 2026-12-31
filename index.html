@@ -412,7 +412,7 @@ function rulesOf(g) {
   if (st.rankAlert) out.push(['📣', '알림', '중간 순위 알림: 누군가 절반을 채우면 그때 순위를 알려 줘요.']);
   if (g.ghost) out.push(['👻', '고스트', `고스트: ${g.ghost.name}님의 기록과 같은 퍼즐로 겨뤄요.`]);
   if (g.daily) {
-    out.push(g.daily.practice ? ['🏋️', '연습', '연습: 오늘의 퍼즐을 다시 풀어요. 기록에는 남지 않아요.'] : ['📅', '오늘의 도전', '오늘의 1위 탈환전: 하루 한 번, 기록이 오늘 순위에 올라가요.']);
+    out.push(g.daily.practice ? ['🏋️', '연습', '연습: 오늘의 퍼즐을 다시 풀어요. 기록에는 남지 않아요.'] : g.daily.meas ? ['📏', '측정', '측정용: 이 레벨에서 이미 1위가 2개라 이번 기록은 순위·메달에 들어가지 않아요.'] : ['📅', '오늘의 도전', '오늘의 1위 탈환전: 하루 한 번, 기록이 오늘 순위에 올라가요.']);
     if (g.daily.atk) out.push(['😈', '방해꾼', '방해 시간표: 어제 1위가 줄·박스를 완성한 시각마다 방해가 와요. 줄·박스를 완성하면 🛡️ 보호막이 충전돼 1번 막아 줘요.']);
   }
   return out;
@@ -428,7 +428,7 @@ const params = new URLSearchParams(location.search);
 const S = {
   room: (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || null,
   local: params.has('solo'), pauseTot: 0, hidAt: 0,
-  daily: params.get('daily') ? { diff: params.get('daily'), practice: params.has('practice') } : null,
+  daily: params.get('daily') ? { diff: params.get('daily'), practice: params.has('practice'), meas: params.has('meas') } : null,
   uid: null, pid: null, name: null,
   roomData: null, games: {}, gameId: undefined,
   sol: null, solStr: '', solFor: null,
@@ -557,7 +557,7 @@ function progressOf(g, v) {
 }
 // ---------- daily challenge ----------
 // One puzzle per difficulty per day (KST). Up to DAILY_TRIES starts count; best run per person is ranked.
-const DAILY = ['normal', 'hard', 'expert', 'hardatk'], DAILY_TRIES = 1;
+const DAILY = ['normal', 'hard', 'expert', 'hardatk'], DAILY_TRIES = 1, DAILY_GOLD_CAP = 2;
 // three daily puzzles per level: set A uses the level key, B adds "_b", C adds "_c".
 // A opens at 00:00, B at 08:00, C at 16:00 (KST); once open, a set stays open until midnight.
 const SETS = [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
@@ -872,6 +872,12 @@ function renderHome() {
       if (!dIsOpen(el.dataset.v)) { toast(`${dSet(el.dataset.v)} 세트는 ${String(dOpenHour(el.dataset.v)).padStart(2, '0')}:00에 열려요`); return; }
       const df = el.dataset.v, left = DAILY_TRIES - (H.day?.[df]?.tries?.[S.pid] || 0);
       if (left <= 0 && !confirm('오늘 도전 횟수를 다 썼어요.\n같은 퍼즐로 연습할까요? (기록 없음)')) return;
+      // already 1st in two other sets of this level? then this one can only be a measuring run (not ranked)
+      const held = SETS.map(([sf]) => dBase(df) + sf).filter(k => k !== df && bestRun(H.day?.[k]?.runs)?.[0] === S.pid).length;
+      if (left > 0 && held >= DAILY_GOLD_CAP) {
+        if (!confirm(`이미 ${DLABEL[dBase(df)]}에서 1위가 ${held}개 있어요 🥇🥇\n다른 사람에게 양보해 주세요!\n\n지금 하면 ${dSet(df)} 세트는 순위·메달에 들어가지 않는 측정용 기록으로만 남고, 도전 기회는 사용돼요.\n다른 세트에서 추월당하면 그때 기록용으로 도전할 수 있어요.\n\n측정용으로 진행할까요?`)) return;
+        location.href = `?solo&daily=${df}&meas`; return;
+      }
       if (left > 0 && !confirm(`${dName(df)} 오늘의 퍼즐에 도전할까요?\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`)) return;
       location.href = `?solo&daily=${df}${left <= 0 ? '&practice' : ''}`; return;
     }
@@ -1010,12 +1016,14 @@ $ov.addEventListener('click', async e => {
 async function openDaily(df, d) {
   const runs = Object.entries(d?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
   // tried today but no finished run: gave up, or still playing
-  const others = Object.keys(d?.tries || {}).filter(pid => !d?.runs?.[pid]);
-  await nmLoad([...runs.map(x => x[0]), ...others, ...Object.values(d?.hist || {}).map(h => h.pid)]);
+  const meas = Object.entries(d?.meas || {}).sort((a, b) => a[1].totalSec - b[1].totalSec);
+  const others = Object.keys(d?.tries || {}).filter(pid => !d?.runs?.[pid] && !d?.meas?.[pid]);
+  await nmLoad([...runs.map(x => x[0]), ...others, ...meas.map(x => x[0]), ...Object.values(d?.hist || {}).map(h => h.pid)]);
   const names = Object.fromEntries(others.map(pid => [pid, nm(pid, d?.quit?.[pid]?.name)]));
   const hist = Object.values(d?.hist || {}).sort((a, b) => a.at - b.at);
   $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${dName(df)} 순위</b><button class="sm" data-rp="close">닫기</button></div>
     ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
+    ${meas.length ? `<div class="muted" style="margin:10px 0 4px">📏 측정 기록 (1위 양보 · 순위 제외)</div>${meas.map(([pid, r]) => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span><span class="muted">${runTime(r)} · ${clock(r.at)}</span></div>`).join('')}` : ''}
     ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span>${isAdmin() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
     ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
   $ov.style.display = 'block';
@@ -1566,8 +1574,9 @@ function queueUpload(gid, results) {
     [`games/${S.room}/${gid}`]: g, [`players/${S.pid}/rooms/${S.room}`]: true
   };
   for (const [k, v] of Object.entries(mv)) pay[`moves/${S.room}/${gid}/${S.pid}/${k}`] = v;
-  const dl = g.daily && !g.daily.practice && r.totalSec > 0 ? { day: g.daily.day, diff: g.daily.diff, v: { name: r.name, totalSec: r.totalSec, pureSec: r.pureSec, at: Date.now() + S.offset, room: S.room, gid, av: publicAv() } } : null;
-  const list = pendingList(); list.push({ pid: S.pid, room: S.room, pay, daily: dl });
+  const dl = g.daily && !g.daily.practice && !g.daily.meas && r.totalSec > 0 ? { day: g.daily.day, diff: g.daily.diff, v: { name: r.name, totalSec: r.totalSec, pureSec: r.pureSec, at: Date.now() + S.offset, room: S.room, gid, av: publicAv() } } : null;
+  const meas = g.daily?.meas && !g.daily.practice && r.totalSec > 0 ? { path: `daily/${g.daily.day}/${g.daily.diff}/meas/${S.pid}`, v: { name: r.name, totalSec: r.totalSec, pureSec: r.pureSec, at: Date.now() + S.offset } } : null;
+  const list = pendingList(); list.push({ pid: S.pid, room: S.room, pay, daily: dl, meas });
   try { localStorage.setItem(PKEY, JSON.stringify(list)); } catch (e) {}
   flushPending();
 }
@@ -1597,6 +1606,7 @@ async function flushPending() {
         }
         it.dailyOk = true; save();
       }
+      if (it.meas && !it.measOk) { await within(fbSet(fbRef(db, it.meas.path), it.meas.v), 10000); it.measOk = true; save(); }
       const gid = Object.keys(it.pay).map(k => k.match(/^games\/[^/]+\/([^/]+)$/)?.[1]).find(Boolean);
       const has = gid ? (await within(fbGet(fbRef(db, `games/${it.room}/${gid}`)), 10000)).exists() : false;
       if (!has) {
@@ -1812,7 +1822,7 @@ async function startGame(opts = {}) {
     const startAt = Math.round(now()) + 4000;
     Object.assign(gdata, { host: S.pid, settings: st, startAt, status: 'playing' });
     if (opts.ghost) gdata.ghost = opts.ghost;
-    if (S.daily?.day) { gdata.daily = { day: S.daily.day, diff: S.daily.diff, practice: !!S.daily.practice }; if (S.daily.sched) { gdata.daily.atk = true; S.daily.atkIdx = 0; S.daily.shield = false; } }
+    if (S.daily?.day) { gdata.daily = { day: S.daily.day, diff: S.daily.diff, practice: !!S.daily.practice, ...(S.daily.meas ? { meas: true } : {}) }; if (S.daily.sched) { gdata.daily.atk = true; S.daily.atkIdx = 0; S.daily.shield = false; } }
     await set(ref(db, `games/${S.room}/${gid}`), gdata);
     S.games[gid] = gdata;
     await joinGame(gid, startAt);
@@ -1907,7 +1917,7 @@ function playersHTML(g) {
 
 function header() {
   S.redraw = render;
-  return `<div class="top" style="gap:8px"><div style="flex:1;min-width:0"><a href="${location.pathname}" style="color:inherit;text-decoration:none">◀</a> <b>${S.daily ? `오늘의 ${dName(S.daily.diff)}${S.daily.practice ? ' 연습' : ''}` : S.solo ? '혼자 하기' : '방 ' + esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
+  return `<div class="top" style="gap:8px"><div style="flex:1;min-width:0"><a href="${location.pathname}" style="color:inherit;text-decoration:none">◀</a> <b>${S.daily ? `오늘의 ${dName(S.daily.diff)}${S.daily.meas ? ' · 측정' : ''}${S.daily.practice ? ' 연습' : ''}` : S.solo ? '혼자 하기' : '방 ' + esc(S.room)}</b> <span class="muted">· ${esc(S.name)}</span></div>
     <div style="white-space:nowrap">${S.solo ? '' : '<button class="sm" data-act="copy">링크 복사</button> '}<button class="sm" data-act="leave">퇴장</button></div>${avBtn()}</div>`;
 }
 
