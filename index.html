@@ -631,7 +631,7 @@ onAuthStateChanged(auth, async u => {
 });
 
 function boot() {
-  if (!S.offline && S.pid && S.name) startInvites();
+  if (!S.offline && S.pid && S.name) { startInvites(); dailyCloseStale(); }
   if (S.offline) {
     if (S.local && !S.daily) return enterLocal();
     if (S.daily || S.room) history.replaceState(null, '', location.pathname);
@@ -1011,6 +1011,7 @@ $ov.addEventListener('click', async e => {
   try {
     await remove(ref(db, `daily/${day}/${k}/tries/${pid}`));
     await remove(ref(db, `daily/${day}/${k}/quit/${pid}`)).catch(() => {});
+    await remove(ref(db, `daily/${day}/${k}/start/${pid}`)).catch(() => {});
     toast(`${el.dataset.nm}님에게 기회를 돌려줬어요`);
     openDaily(k, (await get(ref(db, `daily/${day}/${k}`))).val());
   } catch (err) { toast('돌려주지 못했어요. 규칙이 게시됐는지 확인해 주세요'); }
@@ -1026,7 +1027,7 @@ async function openDaily(df, d) {
   $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${dName(df)} 순위</b><button class="sm" data-rp="close">닫기</button></div>
     ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
     ${meas.length ? `<div class="muted" style="margin:10px 0 4px">📏 측정 기록 (1위 양보 · 순위 제외)</div>${meas.map(([pid, r]) => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span><span class="muted">${runTime(r)} · ${clock(r.at)}</span></div>`).join('')}` : ''}
-    ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span>${isAdmin() && admRetry() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
+    ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] || !d?.start?.[pid] || realNow() - d.start[pid] > DSTALE ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : (!d?.start?.[pid] || realNow() - d.start[pid] > DSTALE) ? '중단' : '도전 중 · ' + clock(d.start[pid])}</span>${isAdmin() && admRetry() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
     ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
   $ov.style.display = 'block';
 }
@@ -1208,6 +1209,10 @@ async function startDaily() {
     if (!S.daily.practice) {
       const t = await runTransaction(ref(db, `daily/${day}/${df}/tries/${S.pid}`), cur => (cur || 0) >= DAILY_TRIES ? undefined : (cur || 0) + 1);
       if (!t.committed) { S.daily.practice = true; toast('오늘 도전 횟수를 다 써서 연습으로 진행해요'); }
+      else {
+        set(ref(db, `daily/${day}/${df}/start/${S.pid}`), serverTimestamp()).catch(() => {});
+        try { localStorage.setItem(DOPEN, JSON.stringify({ day, k: df, pid: S.pid })); } catch (e) {}
+      }
     }
     const b = bestRun((await get(ref(db, `daily/${day}/${df}/runs`))).val());
     const ghost = b && b[1].room ? { room: b[1].room, gid: b[1].gid, pid: b[0], name: b[1].name, totalSec: b[1].totalSec, pureSec: b[1].pureSec || b[1].totalSec } : null;
@@ -1376,9 +1381,24 @@ function maintain() {
   } else if (box) box.style.display = 'none';
   checkEnd(S.gameId, g);
 }
+// an attempt that is still open on this phone; if the app was closed mid-game, the next start records it as a give-up
+const DOPEN = 'sudoku_daily_open', DSTALE = 3600000;  // 1 hour without a result -> shown as stopped
+const dOpenClear = () => { try { localStorage.removeItem(DOPEN); } catch (e) {} };
+async function dailyCloseStale() {
+  let o = null; try { o = JSON.parse(localStorage.getItem(DOPEN) || 'null'); } catch (e) {}
+  if (!o || o.pid !== S.pid) return;
+  if (S.daily && !S.daily.practice && S.daily.day === o.day && S.daily.diff === o.k) return;  // this very attempt
+  try {
+    const d = (await within(get(ref(db, `daily/${o.day}/${o.k}`)), 6000)).val() || {};
+    if (!d.runs?.[S.pid] && !d.meas?.[S.pid] && !d.quit?.[S.pid] && !pendingList().some(it => it.daily?.day === o.day && it.daily?.diff === o.k))
+      await within(set(ref(db, `daily/${o.day}/${o.k}/quit/${S.pid}`), { name: S.name, at: serverTimestamp() }), 6000);
+    dOpenClear();
+  } catch (e) {}
+}
 function dailyQuit() {
   const g = curGame();
   if (!S.local || !g?.daily || g.daily.practice) return Promise.resolve();
+  dOpenClear();
   return within(set(ref(db, `daily/${g.daily.day}/${g.daily.diff}/quit/${S.pid}`), { name: S.name, at: serverTimestamp() }), 2500).catch(() => {});
 }
 function giveUp(auto) {
@@ -1569,6 +1589,7 @@ const PKEY = 'sudoku_pending';
 const pendingList = () => { try { return JSON.parse(localStorage.getItem(PKEY) || '[]'); } catch (e) { return []; } };
 function queueUpload(gid, results) {
   const r = results[S.pid];
+  if (r?.state === 'done') dOpenClear();
   if (!r || r.state !== 'done') return;
   const g = lsGet(`games/${S.room}/${gid}`), mv = lsGet(`moves/${S.room}/${gid}/${S.pid}`) || {};
   const pay = {
