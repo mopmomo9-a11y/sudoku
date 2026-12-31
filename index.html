@@ -90,9 +90,10 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .rooms .rm:last-child{border-bottom:none}
 .emo.rank b{font-size:20px;line-height:1.5}
 .ghost{font-size:13px;color:var(--tx2);margin:-4px 0 8px}
-.drow{display:flex;align-items:stretch;gap:6px;padding:8px 0;border-top:1px solid var(--bd)}
-.drow .dlv{width:48px;flex-shrink:0;font-size:13px;align-self:center;line-height:1.2}
-.dcell{flex:1;min-width:0;background:var(--peer);border-radius:8px;padding:5px 7px}
+.drow{padding:8px 0;border-top:1px solid var(--bd)}
+.drow .dlv{display:block;font-size:13px;margin-bottom:5px}
+.dcells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.dcell{min-width:0;background:var(--peer);border-radius:8px;padding:5px 6px}.dcell.dshut{opacity:.6}
 .dcell .dtop{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}.dcell .dtop button{padding:2px 9px}
 .dline{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--peer);border-radius:9px;padding:3px;gap:3px}
@@ -557,9 +558,15 @@ function progressOf(g, v) {
 // ---------- daily challenge ----------
 // One puzzle per difficulty per day (KST). Up to DAILY_TRIES starts count; best run per person is ranked.
 const DAILY = ['normal', 'hard', 'expert', 'hardatk'], DAILY_TRIES = 1;
-// two daily puzzles per level: set A uses the level key, set B adds "_b"
-const DKEYS = DAILY.flatMap(df => [df, df + '_b']);
-const dBase = k => String(k).replace(/_b$/, ''), dSet = k => /_b$/.test(k) ? 'B' : 'A';
+// three daily puzzles per level: set A uses the level key, B adds "_b", C adds "_c".
+// A opens at 00:00, B at 08:00, C at 16:00 (KST); once open, a set stays open until midnight.
+const SETS = [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
+const DKEYS = DAILY.flatMap(df => SETS.map(([sf]) => df + sf));
+const dBase = k => String(k).replace(/_[bc]$/, ''), dSet = k => /_c$/.test(k) ? 'C' : /_b$/.test(k) ? 'B' : 'A';
+const dOpenHour = k => SETS.find(x => x[1] === dSet(k))[2];
+const kstMs = () => (realNow() + 9 * 3600000) % 86400000;  // ms since midnight, Korea time
+const dIsOpen = k => kstMs() >= dOpenHour(k) * 3600000;
+const dOpensIn = k => Math.max(0, dOpenHour(k) * 3600000 - kstMs());
 const MEDAL_FROM = 'd20261230';  // medals (1st/2nd per set) count from this day on
 const DLABEL = { normal: '보통', hard: '어려움', expert: '최상', hardatk: '어려움 · 방해' };
 const dName = k => `${DLABEL[dBase(k)] || ''} ${dSet(k)}`;
@@ -818,17 +825,24 @@ function renderHome() {
         <span class="muted">${r.online}명</span></div>`).join('') : '<p class="muted">지금 진행 중인 방이 없습니다.</p>';
     const st = Object.entries(H.stats).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 20);
     const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
-      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, weekStage(r), 28)} ${esc(r.name)}<span class="bdgs">${badgeIcons(pid === S.pid ? S.badges : H.bdg[pid])}</span></td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
+      st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, weekStage(r), 28)} ${esc(nm(pid, r.name))}<span class="bdgs">${badgeIcons(pid === S.pid ? S.badges : H.bdg[pid])}</span></td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
     const dCell = k => {
+      if (!dIsOpen(k)) {
+        const ms = dOpensIn(k), h = Math.floor(ms / 3600000), m = Math.ceil((ms % 3600000) / 60000);
+        return `<div class="dcell dshut"><div class="dtop"><b>${dSet(k)}</b><span class="muted">🔒</span></div>
+          <div class="dline muted">${String(dOpenHour(k)).padStart(2, '0')}:00 오픈</div><div class="dline muted">${h ? h + '시간 ' : ''}${m}분 뒤</div></div>`;
+      }
       const d = H.day?.[k] || {}, b = bestRun(d.runs), yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
       return `<div class="dcell"><div class="dtop"><b>${dSet(k)}</b><button class="sm ${left > 0 ? 'pri' : ''}" data-h="dgo" data-v="${k}">${left > 0 ? '도전' : '연습'}</button></div>
-        <div class="dline">${b ? `<span class="dname" data-h="drank" data-v="${k}">👑 ${esc(b[1].name)} ${runTime(b[1])}</span>` : `<span class="dname muted" data-h="drank" data-v="${k}">아직 1위 없음</span>`}</div>
-        ${yb ? `<div class="dline muted">${isAtkKey(k) ? '방해꾼' : '어제'} ${esc(yb[1].name)}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${k}">리플레이</span>` : ''}</div>` : ''}</div>`;
+        <div class="dline">${b ? `<span class="dname" data-h="drank" data-v="${k}">👑 ${esc(nm(b[0], b[1].name))} ${runTime(b[1])}</span>` : `<span class="dname muted" data-h="drank" data-v="${k}">아직 1위 없음</span>`}</div>
+        ${yb ? `<div class="dline muted">${isAtkKey(k) ? '방해꾼' : '어제'} ${esc(nm(yb[0], yb[1].name))}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${k}">리플레이</span>` : ''}</div>` : ''}</div>`;
     };
-    const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b>${dCell(df)}${dCell(df + '_b')}</div>`).join('');
+    const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells">${SETS.map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
+    const nextOpen = Math.min(...DKEYS.filter(k => !dIsOpen(k)).map(dOpensIn));
+    clearTimeout(H.openT); if (isFinite(nextOpen)) H.openT = setTimeout(draw, Math.min(nextOpen + 500, 60000));
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
-      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">세트마다 하루 한 번 · 자정 초기화</span></div>${dRows}</div>
+      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번</span></div>${dRows}</div>
       <div class="card"><div class="row" style="margin-bottom:12px"><span>안녕하세요, <b>${esc(S.name)}</b>님</span></div>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
         ${(gi => gi ? ''
@@ -855,6 +869,7 @@ function renderHome() {
       openReplay(yb[1].gid, yb[0], yb[1].room, g, null); return;
     }
     if (a === 'dgo') {
+      if (!dIsOpen(el.dataset.v)) { toast(`${dSet(el.dataset.v)} 세트는 ${String(dOpenHour(el.dataset.v)).padStart(2, '0')}:00에 열려요`); return; }
       const df = el.dataset.v, left = DAILY_TRIES - (H.day?.[df]?.tries?.[S.pid] || 0);
       if (left <= 0 && !confirm('오늘 도전 횟수를 다 썼어요.\n같은 퍼즐로 연습할까요? (기록 없음)')) return;
       if (left > 0 && !confirm(`${dName(df)} 오늘의 퍼즐에 도전할까요?\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`)) return;
@@ -886,6 +901,23 @@ function renderHome() {
   draw();
 }
 
+// ---------- current nicknames ----------
+// Records keep the name used at the time; lists show each person's current nickname instead.
+const NM = {}, nmWait = new Set();
+let nmT;
+function nm(pid, fb) {
+  if (pid === S.pid && S.name) return S.name;
+  if (NM[pid] != null) return NM[pid];
+  if (pid && !nmWait.has(pid) && !S.offline) {
+    nmWait.add(pid);
+    get(ref(db, `players/${pid}/name`)).then(x => { NM[pid] = x.val() || fb || '?'; clearTimeout(nmT); nmT = setTimeout(() => S.redraw?.(), 80); }).catch(() => { NM[pid] = fb || '?'; });
+  }
+  return fb || '?';
+}
+async function nmLoad(pids) {
+  await within(Promise.all([...new Set(pids)].filter(p => p && p !== S.pid && NM[p] == null).map(p => get(ref(db, `players/${p}/name`)).then(x => { if (x.val()) NM[p] = x.val(); }).catch(() => {}))), 4000).catch(() => {});
+}
+
 // ---------- ranking card ----------
 const wkStartAt = n => new Date(weekStart().getTime() - n * 7 * 86400000);
 const wkKeyAt = n => { const d = wkStartAt(n); return 'w' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
@@ -905,7 +937,7 @@ function rankLoad(H, draw) {
 function rankCard(H, liveBattleHTML) {
   // two views: battle points, or 1st-place-retake medals (by level); period: a week (◀ ▶) or this year
   const battle = H.rk.tab === 'battle', y = H.rk.wk === 'year', path = rankPath(H), data = path ? H.cache[path]?.v : null;
-  const row = (i, pid, r, right) => `<div class="rkr"><span class="n">${i + 1}</span>${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(r.name)}</span>${right}</div>`;
+  const row = (i, pid, r, right) => `<div class="rkr"><span class="n">${i + 1}</span>${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span>${right}</div>`;
   let body;
   if (battle) {
     if (!path) body = liveBattleHTML;
@@ -913,7 +945,7 @@ function rankCard(H, liveBattleHTML) {
     else {
       const st = Object.entries(data).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 30);
       body = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
-        st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)} ${esc(r.name)}</td><td class="r">${r.points}</td><td class="r">${r.wins || 0}</td><td class="r">${r.played || 0}</td></tr>`).join('') + '</table>'
+        st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)} ${esc(nm(pid, r.name))}</td><td class="r">${r.points}</td><td class="r">${r.wins || 0}</td><td class="r">${r.played || 0}</td></tr>`).join('') + '</table>'
         : '<p class="muted">이 기간 대전 기록이 없어요.</p>';
     }
   } else if (!data) body = '<p class="muted">불러오는 중…</p>';
@@ -979,13 +1011,13 @@ async function openDaily(df, d) {
   const runs = Object.entries(d?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
   // tried today but no finished run: gave up, or still playing
   const others = Object.keys(d?.tries || {}).filter(pid => !d?.runs?.[pid]);
-  const names = {};
-  await Promise.all(others.map(pid => d?.quit?.[pid]?.name ? (names[pid] = d.quit[pid].name) : get(ref(db, `players/${pid}/name`)).then(x => { names[pid] = x.val() || '?'; }).catch(() => { names[pid] = '?'; })));
+  await nmLoad([...runs.map(x => x[0]), ...others, ...Object.values(d?.hist || {}).map(h => h.pid)]);
+  const names = Object.fromEntries(others.map(pid => [pid, nm(pid, d?.quit?.[pid]?.name)]));
   const hist = Object.values(d?.hist || {}).sort((a, b) => a.at - b.at);
   $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${dName(df)} 순위</b><button class="sm" data-rp="close">닫기</button></div>
-    ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(r.name)}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
+    ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
     ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : '도전 중'}</span>${isAdmin() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
-    ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(h.name)}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
+    ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
   $ov.style.display = 'block';
 }
 
@@ -1154,7 +1186,7 @@ async function enterLocal() {
 }
 async function startDaily() {
   const df = S.daily.diff, day = dayKey();
-  if (!DKEYS.includes(df)) { location.href = location.pathname; return; }
+  if (!DKEYS.includes(df) || !dIsOpen(df)) { location.href = location.pathname; return; }
   $app.innerHTML = '<p class="muted">오늘의 퍼즐 불러오는 중…</p>';
   try {
     let pz = (await get(ref(db, `daily/${day}/${df}/puzzle`))).val();
