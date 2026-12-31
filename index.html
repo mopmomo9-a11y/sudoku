@@ -818,6 +818,46 @@ async function renameMe() {
   } catch (e) { alert('닉네임 변경 실패: ' + (e.code || e.message) + '\n인터넷 연결을 확인하고 다시 해 주세요.'); }
 }
 
+// ---------- greeting: special days for everyone, otherwise a per-person pick for the day and time ----------
+// lunar holidays (Korea Astronomy and Space Science Institute tables): 설날 = lunar 1/1, 추석 = lunar 8/15
+const SEOLLAL = ['20270207', '20280127', '20290213', '20300203', '20310123'], CHUSEOK = ['20270915', '20281003', '20290922'];
+const GREET_DAY = {
+  '0101': '새해 복 많이 받으세요, {n}! 올해 첫 1위는 누구?', '0214': '밸런타인데이, {n}! 달콤한 기록 하나 어때요?',
+  '0301': '삼일절이에요, {n}. 오늘은 차분하게 한 판', '0314': '화이트데이, {n}! 사탕 대신 클린 완주 🍬',
+  '0505': '어린이날이에요, {n}! 아이와 함께 쉬움 한 판?', '0508': '어버이날, {n}. 부모님께 전화 한 통 하셨나요?',
+  '0606': '현충일이에요, {n}. 고마운 마음을 담아 하루를 보내요', '0815': '광복절이에요, {n}! 대한독립 만세 🇰🇷',
+  '1003': '개천절이에요, {n}! 하늘이 열린 날, 기록도 열어 봐요', '1009': '한글날이에요, {n}! 오늘은 숫자보다 한글 사랑?',
+  '1111': '빼빼로데이, {n}! 1자로 쭉 뻗은 줄을 완성해 봐요', '1224': '크리스마스이브예요, {n}! 🎄',
+  '1225': '메리 크리스마스, {n}! 🎅 선물 같은 기록 기대해요', '1231': '한 해의 마지막 날이에요, {n}. 올해도 수고 많으셨어요'
+};
+const GREET_POOL = {
+  morning: ['좋은 아침이에요, {n}! 머리 깨우기 한 판', '{n}, 커피 한 잔에 스도쿠 한 판 어때요?', '상쾌한 아침, {n}! 오늘의 퍼즐이 기다려요'],
+  day: ['안녕하세요, {n}! 점심 먹고 한 판?', '{n}, 오후엔 집중력 충전 한 판', '반가워요, {n}! 오늘 기록 하나 남겨 볼까요?'],
+  evening: ['저녁이에요, {n}! 하루 마무리 한 판', '수고한 하루, {n}! 머리 식히기 딱 좋아요', '{n}, 오늘 저녁엔 누구를 이겨 볼까요?'],
+  night: ['늦은 밤이에요, {n}. 딱 한 판만?', '{n}, 아직 안 주무셨어요? 🌙', '고요한 밤, {n}! 집중이 잘 되는 시간이에요'],
+  mon: ['월요일이에요, {n}! 한 주를 힘차게 시작해요', '{n}, 월요병엔 스도쿠가 약이에요'],
+  fri: ['불금이에요, {n}! 🎉', '{n}, 금요일이에요! 이번 주 메달은 몇 개?'],
+  wkd: ['주말이에요, {n}! 여유롭게 최상 도전?', '{n}, 주말엔 가족과 한 판 어때요?'],
+  winter: ['추운 날엔 집에서 스도쿠, {n}! ☃️', '{n}, 따뜻하게 입으세요! 손 녹이며 한 판'],
+  spring: ['봄바람이 불어요, {n}! 🌸', '{n}, 꽃구경 전에 한 판?'],
+  summer: ['더운 날엔 시원하게 한 판, {n}! 🍉', '{n}, 더위엔 에어컨 아래 스도쿠죠'],
+  autumn: ['선선한 가을이에요, {n}! 🍁', '{n}, 독서 대신 스도쿠의 계절?']
+};
+function greetHTML() {
+  const day = dayKey(), md = day.slice(5), ymd = day.slice(1), n = `<b>${esc(S.name)}</b>님`, fill = t => esc(t).replace('{n}', n);
+  const near = (list, d) => list.some(x => Math.abs(Date.UTC(+x.slice(0, 4), +x.slice(4, 6) - 1, +x.slice(6)) - Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6))) <= 86400000);
+  if (SEOLLAL.includes(ymd)) return fill('설날이에요, {n}! 새해 복 많이 받으세요 🧧');
+  if (near(SEOLLAL, ymd)) return fill('설 연휴예요, {n}! 가족과 즐거운 시간 보내세요');
+  if (CHUSEOK.includes(ymd)) return fill('한가위예요, {n}! 보름달처럼 꽉 찬 하루 되세요 🌕');
+  if (near(CHUSEOK, ymd)) return fill('추석 연휴예요, {n}! 풍성한 명절 보내세요');
+  if (GREET_DAY[md]) return fill(GREET_DAY[md]);
+  const h = Math.floor(kstMs() / 3600000), wd = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6))).getUTCDay(), m = +md.slice(0, 2);
+  const slot = h >= 5 && h < 11 ? 'morning' : h >= 11 && h < 17 ? 'day' : h >= 17 && h < 22 ? 'evening' : 'night';
+  const pool = [...GREET_POOL[slot], ...(wd === 1 ? GREET_POOL.mon : wd === 5 ? GREET_POOL.fri : wd === 0 || wd === 6 ? GREET_POOL.wkd : []),
+    ...GREET_POOL[m <= 2 || m === 12 ? 'winter' : m <= 5 ? 'spring' : m <= 8 ? 'summer' : 'autumn']];
+  let x = 7; for (const c of day + S.pid + slot) x = (x * 31 + c.charCodeAt(0)) >>> 0;  // same line all day (per time slot) for this person
+  return fill(pool[x % pool.length]);
+}
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
   const H = { rooms: {}, stats: {}, bdg: {}, rk: { tab: 'battle', lv: 'all', wk: 0 }, cache: {} };
@@ -848,7 +888,7 @@ function renderHome() {
     const nextOpen = Math.min(...DKEYS.filter(k => !dIsOpen(k)).map(dOpensIn));
     clearTimeout(H.openT); if (isFinite(nextOpen)) H.openT = setTimeout(draw, Math.min(nextOpen + 500, 60000));
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
-      <div class="card"><div class="row" style="margin-bottom:12px"><span>안녕하세요, <b>${esc(S.name)}</b>님</span></div>
+      <div class="card"><div class="row" style="margin-bottom:12px"><span class="greet">${greetHTML()}</span></div>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
         ${(gi => gi ? ''
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
@@ -950,9 +990,22 @@ function rankLoad(H, draw) {
   const path = rankPath(H); if (!path || H.cache[path] && Date.now() - H.cache[path].at < 60000) return;
   get(ref(db, path)).then(x => { H.cache[path] = { at: Date.now(), v: x.val() || {} }; draw(); }).catch(() => {});
 }
+// medal tally for one day from its sets' runs, shaped like medals/{week}
+function dayMedals(day) {
+  const out = {};
+  for (const k of DKEYS) {
+    const runs = Object.entries(day?.[k]?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
+    runs.slice(0, 2).forEach(([pid, r], i) => {
+      const o = out[pid] = out[pid] || { name: r.name, av: r.av }, lv = dBase(k);
+      o[lv] = o[lv] || { g: 0, s: 0 }; o[lv][i ? 's' : 'g']++;
+    });
+  }
+  return out;
+}
 function rankCard(H, liveBattleHTML) {
   // two views: battle points, or 1st-place-retake medals (by level); period: a week (◀ ▶) or this year
-  const battle = H.rk.tab === 'battle', y = H.rk.wk === 'year', dd = !battle && H.rk.wk === 'day', path = rankPath(H), data = dd && !H.rk.dd ? H.day : path ? H.cache[path]?.v : null;
+  const battle = H.rk.tab === 'battle', y = H.rk.wk === 'year', dd = !battle && H.rk.wk === 'day', path = rankPath(H);
+  let data = dd && !H.rk.dd ? H.day : path ? H.cache[path]?.v : null;
   const row = (i, pid, r, right) => `<div class="rkr"><span class="n">${i + 1}</span>${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span>${right}</div>`;
   let body;
   if (battle) {
@@ -965,23 +1018,13 @@ function rankCard(H, liveBattleHTML) {
         : '<p class="muted">이 기간 대전 기록이 없어요.</p>';
     }
   } else if (!data) body = '<p class="muted">불러오는 중…</p>';
-  else if (dd) {  // one day: 1st and 2nd of every set
-    const lvl = H.rk.lv === 'all' ? DAILY : [H.rk.lv];
-    const who = (r, pid, md) => r ? `<div class="rkr"><span class="n">${md}</span>${avHTML(pid === S.pid ? publicAv() : r.av, null, 22)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span><span class="md">${runTime(r)}</span></div>` : '';
-    body = lvl.map(df => SETS.map(([sf]) => {
-      const k = df + sf, d = data[k] || {}, runs = Object.entries(d.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
-      if (!runs.length && H.rk.lv === 'all') return '';  // whole-day view: skip sets nobody finished
-      const lv = dPickable(k) ? dLevel(k, d) : null;
-      return `<div class="dday"><div class="muted" style="font-size:12px;margin:8px 0 2px">${dName(k)}${lv ? ` · ${LEVEL[lv]}` : ''}${runs.length > 2 ? ` · ${runs.length}명 완주` : ''}</div>
-        ${runs.length ? who(runs[0]?.[1], runs[0]?.[0], '🥇') + who(runs[1]?.[1], runs[1]?.[0], '🥈') : '<div class="muted" style="font-size:13px">완주 기록 없음</div>'}</div>`;
-    }).join('')).join('') || '<p class="muted">이날 완주 기록이 없어요.</p>';
-    if (!H.rk.dd) body += '<p class="muted" style="font-size:11px;margin:8px 0 0">오늘은 진행 중이에요 · 하루가 끝나면 1·2위에게 메달이 정산돼요</p>';
-  } else {
+  else {
+    if (dd) data = dayMedals(data);  // one day: count each set's current 1st and 2nd per person
     const lv = H.rk.lv, m = r => lv === 'all' ? DAILY.reduce((a, df) => ({ g: a.g + (r[df]?.g || 0), s: a.s + (r[df]?.s || 0) }), { g: 0, s: 0 }) : { g: r[lv]?.g || 0, s: r[lv]?.s || 0 };
     const st = Object.entries(data).map(([pid, r]) => [pid, r, m(r)]).filter(x => x[2].g + x[2].s > 0).sort((a, b) => b[2].g - a[2].g || b[2].s - a[2].s).slice(0, 30);
     body = st.length ? st.map(([pid, r, c], i) => row(i, pid, r, `<span class="md">${[c.g ? `🥇 ${c.g}` : '', c.s ? `🥈 ${c.s}` : ''].filter(Boolean).join(' · ')}</span>`)).join('')
       : '<p class="muted">이 기간 메달 기록이 없어요.</p>';
-    body += '<p class="muted" style="font-size:11px;margin:8px 0 0">메달은 하루가 끝나면 세트별 최종 1·2위에게 정산돼요</p>';
+    body += `<p class="muted" style="font-size:11px;margin:8px 0 0">${dd && !H.rk.dd ? '오늘은 진행 중이라 지금 1·2위 기준이에요 · ' : ''}메달은 하루가 끝나면 세트별 최종 1·2위에게 정산돼요</p>`;
   }
   const wk = y ? 0 : H.rk.wk, maxB = rankMaxBack();
   const dLab = n => { const k = dayKey(n), dt = new Date(Date.UTC(+k.slice(1, 5), +k.slice(5, 7) - 1, +k.slice(7, 9))); return `${dt.getUTCMonth() + 1}월 ${dt.getUTCDate()}일 (${'일월화수목금토'[dt.getUTCDay()]})${n ? '' : ' 오늘'}`; };
