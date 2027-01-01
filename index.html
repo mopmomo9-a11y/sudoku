@@ -1010,7 +1010,7 @@ function renderHome() {
     const a = el.dataset.h;
     if (a === 'google') { S.onGoogle = draw; linkGoogle(); return; }
     if (a === 'rename') { await renameMe(); draw(); return; }
-    if (a === 'rkt') { H.rk.tab = el.dataset.v; if (H.rk.tab === 'battle' && H.rk.wk === 'day') H.rk.wk = 0; rankLoad(H, draw); draw(); return; }
+    if (a === 'rkt') { const was = H.rk.tab; H.rk.tab = el.dataset.v; if (H.rk.tab === 'battle' && H.rk.wk === 'day') H.rk.wk = 0; if (H.rk.tab === 'medal' && was !== 'medal') { H.rk.wk = 'day'; H.rk.dd = 0; } /* 1위 탈환전 opens on today */ rankLoad(H, draw); draw(); return; }
     if (a === 'rkl') { H.rk.lv = el.dataset.v; draw(); return; }
     if (a === 'rky') { H.rk.wk = el.dataset.v === 'year' ? 'year' : el.dataset.v === 'day' ? 'day' : 0; H.rk.dd = 0; rankLoad(H, draw); draw(); return; }
     if (a === 'rkw' && H.rk.wk === 'day') { H.rk.dd = Math.max(0, Math.min(6, (H.rk.dd || 0) + +el.dataset.v)); rankLoad(H, draw); draw(); return; }
