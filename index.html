@@ -665,7 +665,7 @@ const kstMs = () => (realNow() + 9 * 3600000) % 86400000;  // ms since midnight,
 const dIsOpen = k => kstMs() >= dOpenHour(k) * 3600000;
 const dOpensIn = k => Math.max(0, dOpenHour(k) * 3600000 - kstMs());
 const MEDAL_FROM = 'd20261230';  // medals (1st/2nd per set) count from this day on
-const DLABEL = { normal: '보통', hard: '어려움', expert: '최상', hardatk: '방해', hidden: '숨김' };
+const DLABEL = { normal: '보통', hard: '어려움', expert: '최상', hardatk: '맞춤', hidden: '숨김' };  // hardatk: the set whose game is designed each day (was 방해)
 const dName = k => `${DLABEL[dBase(k)] || ''} ${dSet(k)}`;
 const isAtkKey = k => dBase(k) === 'hardatk', isHidKey = k => dBase(k) === 'hidden';
 // attack and hidden sets: the day's first starter picks the difficulty (stored at daily/{day}/{key}/level)
@@ -680,7 +680,7 @@ const dMode = d => d?.level?.mode ? d.level : null;
 const dPrio = k => { const yb = bestRun(H_ref.h?.yday?.[k]?.runs); if (!yb) return null;
   const left = dOpenHour(k) * 3600000 + DMODE_PRIO - kstMs(); return left > 0 ? { pid: yb[0], name: yb[1].name, left } : null; };
 const modeText = m => [LEVEL[m.lv], m.kind === 'killer' ? '🧮 킬러' : '일반', m.lock ? '입력 제한' : null,
-  (m.atk || []).map(t => ATK[t].split(' ')[0]).join(''), m.shield === false ? '보호막 없음' : '보호막'].filter(Boolean).join(' · ');
+  ...(m.attack === false ? ['방해 없음'] : ['😈 ' + Object.values(m.atk || {}).map(t => ATK[t].split(' ')[0]).join(''), m.shield === false ? '보호막 없음' : '보호막'])].filter(Boolean).join(' · ');
 const H_ref = {};  // H_ref.h: the home state, so helpers can see yesterday's results
 const ATK_GAP = 15, ATK_EVERY = 40;  // seconds: minimum gap between scheduled attacks / fallback interval
 const realNow = () => Date.now() + S.offset;
@@ -1157,7 +1157,7 @@ function rankCard(H, liveBattleHTML) {
   const dLab = n => { const k = dayKey(n), dt = new Date(Date.UTC(+k.slice(1, 5), +k.slice(5, 7) - 1, +k.slice(7, 9))); return `${dt.getUTCMonth() + 1}월 ${dt.getUTCDate()}일 (${'일월화수목금토'[dt.getUTCDay()]})${n ? '' : ' 오늘'}`; };
   const nav = dd ? `<button class="nv" data-h="rkw" data-v="1" ${H.rk.dd >= 6 ? 'disabled' : ''} aria-label="전날">◀</button><b>${dLab(H.rk.dd)}</b><button class="nv" data-h="rkw" data-v="-1" ${!H.rk.dd ? 'disabled' : ''} aria-label="다음 날">▶</button>`
     : y ? `<b>${thisYear()}년 누적</b>` : `<button class="nv" data-h="rkw" data-v="1" ${wk >= maxB ? 'disabled' : ''} aria-label="지난 주">◀</button><b>${wkLabelAt(wk)}</b><button class="nv" data-h="rkw" data-v="-1" ${wk === 0 ? 'disabled' : ''} aria-label="다음 주">▶</button>`;
-  const lvs = [['all', '전체'], ['normal', '보통'], ['hard', '어려움'], ['expert', '최상'], ['hardatk', '방해'], ['hidden', '숨김']];
+  const lvs = [['all', '전체'], ['normal', '보통'], ['hard', '어려움'], ['expert', '최상'], ['hardatk', '맞춤'], ['hidden', '숨김']];
   return `<div class="card"><div style="font-weight:600;margin-bottom:8px">🏆 순위</div>
     <div class="seg"><span class="${battle ? 'on' : ''}" data-h="rkt" data-v="battle">대전 점수</span><span class="${battle ? '' : 'on'}" data-h="rkt" data-v="medal">1위 탈환전</span></div>
     ${battle ? '' : `<div class="lvc">${lvs.map(([k, l]) => `<span class="${H.rk.lv === k ? 'on' : ''}" data-h="rkl" data-v="${k}">${l}</span>`).join('')}</div>`}
@@ -1211,7 +1211,7 @@ $ov.addEventListener('click', async e => {
 });
 // secret mode editor for the attack set; saves the mode and makes the puzzle, but does not start
 async function dModeEdit(df) {
-  const m = { lv: 'hard', kind: 'classic', lock: false, atk: Object.keys(ATK), shield: true };
+  const m = { lv: 'hard', kind: 'classic', lock: false, attack: false, atk: Object.keys(ATK), shield: true };
   const ch = (k, v, label) => `<span class="chip ${(k === 'atk' ? m.atk.includes(v) : m[k] === v) ? 'on' : ''}" data-mde="${k}" data-v="${v}">${label}</span>`;
   const draw = () => {
     $ov.innerHTML = `<div class="in"><div class="top"><b>${dName(df)} 오늘의 판 정하기</b><button class="sm" data-mde="x">취소</button></div>
@@ -1219,8 +1219,9 @@ async function dModeEdit(df) {
       <label>난이도</label><div class="chips">${DPICK.hardatk.map(k => ch('lv', k, `${LV_IC[k]} ${LEVEL[k]}`)).join('')}</div>
       <label>종류</label><div class="chips">${ch('kind', 'classic', '일반')}${ch('kind', 'killer', '🧮 킬러')}</div>
       <label>입력 제한 (틀리면 20초)</label><div class="chips">${ch('lock', false, '끄기')}${ch('lock', true, '켜기')}</div>
-      <label>방해 종류 (1개 이상)</label><div class="chips">${Object.entries(ATK).map(([k, v]) => ch('atk', k, v)).join('')}</div>
-      <label>보호막 (줄을 완성하면 방해 1번 막기)</label><div class="chips">${ch('shield', true, '켜기')}${ch('shield', false, '끄기')}</div>
+      <label>방해 (어제 1위가 줄을 완성한 시각마다)</label><div class="chips">${ch('attack', false, '끄기')}${ch('attack', true, '😈 켜기')}</div>
+      ${m.attack ? `<label>방해 종류 (1개 이상)</label><div class="chips">${Object.entries(ATK).map(([k, v]) => ch('atk', k, v)).join('')}</div>
+      <label>보호막 (줄을 완성하면 방해 1번 막기)</label><div class="chips">${ch('shield', true, '켜기')}${ch('shield', false, '끄기')}</div>` : ''}
       <p class="muted" style="margin:8px 0">오답은 바로 빨간 칸으로 보여요 · 시간 벌칙 있음</p>
       <button class="pri" data-mde="ok" style="width:100%">이 판으로 정하기</button></div>`;
     $ov.style.display = 'block';
@@ -1238,7 +1239,7 @@ async function dModeEdit(df) {
   const day = dayKey(), base = `daily/${day}/${df}`;
   toast('퍼즐 만드는 중…'); await new Promise(r => setTimeout(r, 30));
   const k = m.kind === 'killer' ? SD.killer(m.lv) : null, pz = k ? k.puzzle : SD.generate(m.lv).puzzle;
-  const mode = { lv: m.lv, kind: m.kind, lock: m.lock, atk: Object.keys(ATK).filter(t => m.atk.includes(t)), shield: m.shield, mode: true, pid: S.pid, name: S.name };
+  const mode = { lv: m.lv, kind: m.kind, lock: m.lock, attack: m.attack, atk: Object.keys(ATK).filter(t => m.atk.includes(t)), shield: m.shield, mode: true, pid: S.pid, name: S.name };
   try {
     const r = await runTransaction(ref(db, `${base}/level`), cur => cur ? undefined : mode);
     if (!r.committed) { toast('그 사이 다른 사람이 먼저 정했어요'); return; }
@@ -1291,7 +1292,7 @@ function dHomeBox(H, k) {
   const [label, cls] = left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
     : isModeKey(k) && !md ? (wait ? [`⏳ ${Math.ceil(pr.left / 60000)}분 뒤 누구나 정할 수 있어요`, ''] : ['🎲 오늘의 판 정하기', 'pri'])
     : dPickable(k) && !isModeKey(k) && !lv ? ['난이도 정하고 도전하기', 'pri'] : ['도전하기', 'pri'];
-  const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
+  const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isModeKey(k) ? '👑 어제 1위 (오늘 판 우선권)' : isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
     <div class="row" style="font-size:14px"><span>${avHTML(yb[1].av, null, 22)} ${esc(nm(yb[0], yb[1].name))} · ${runTime(yb[1])}</span>${yb[1].room ? `<button class="sm" data-dpo="yrp" data-v="${k}">리플레이</button>` : ''}</div>` : '';
   return { info, yest, btn: `<button class="${cls}" data-dpo="dgo" data-v="${k}" style="width:100%;margin-top:12px">${label}</button>` };
 }
@@ -1517,7 +1518,7 @@ async function startDaily() {
     const b = bestRun((await get(ref(db, `daily/${day}/${df}/runs`))).val());
     const ghost = b && b[1].room ? { room: b[1].room, gid: b[1].gid, pid: b[0], name: b[1].name, totalSec: b[1].totalSec, pureSec: b[1].pureSec || b[1].totalSec } : null;
     let sched = null;
-    if (isAtkKey(df)) {
+    if (isAtkKey(df) && md?.attack !== false) {
       sched = (await get(ref(db, `daily/${day}/${df}/sched`))).val();
       if (!sched) { const mk = await buildSched(day, df); const r = await runTransaction(ref(db, `daily/${day}/${df}/sched`), cur => cur ? undefined : mk); sched = r.snapshot.val() || mk; }
     }
