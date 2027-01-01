@@ -92,10 +92,10 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .rooms .rm:last-child{border-bottom:none}
 .emo.rank b{font-size:20px;line-height:1.5}
 .ghost{font-size:13px;color:var(--tx2);margin:-4px 0 8px}
-.drow{padding:8px 0;border-top:1px solid var(--bd)}
-.drow .dlv{display:block;font-size:13px;margin-bottom:5px}
-.dcells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
-.dcell{min-width:0;background:var(--peer);border-radius:8px;padding:5px 6px}.dcell.dshut{opacity:.6}
+.drow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--bd)}
+.drow .dlv{width:42px;flex-shrink:0;font-size:13px}
+.dcells{flex:1;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.dtag{font-size:11px;color:var(--tx2);margin-left:5px}.dttl{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dcell{min-width:0;background:var(--peer);border-radius:8px;padding:6px 8px;cursor:pointer}.dcell:active{filter:brightness(.95)}.dcell.dshut{opacity:.6}
 .dcell .dtop{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}.dcell .dtop button{padding:2px 9px}
 .dline{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--peer);border-radius:9px;padding:3px;gap:3px}
@@ -978,24 +978,18 @@ function renderHome() {
     const statsHTML = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
       st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, weekStage(r), 28)} ${esc(nm(pid, r.name))}<span class="bdgs">${badgeIcons(pid === S.pid ? S.badges : H.bdg[pid])}</span></td><td class="r">${r.points}</td><td class="r">${r.wins}</td><td class="r">${r.played}</td></tr>`).join('') + '</table>'
       : '<p class="muted">이번 주 기록이 아직 없습니다.</p>';
-    const dCell = k => {
-      if (!dIsOpen(k)) {
-        const ms = dOpensIn(k), h = Math.floor(ms / 3600000), m = Math.ceil((ms % 3600000) / 60000);
-        return `<div class="dcell dshut"><div class="dtop"><b>${dSet(k)}</b><span class="muted">🔒</span></div>
-          <div class="dline muted">${String(dOpenHour(k)).padStart(2, '0')}:00 오픈</div><div class="dline muted">${h ? h + '시간 ' : ''}${m}분 뒤</div></div>`;
-      }
-      const d = H.day?.[k] || {}, b = bestRun(d.runs), yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
-      const capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
-      const md = isModeKey(k) ? dMode(d) : null, pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
-      const lab = capped ? `👑 ${DAILY_HOLD_CAP}개` : left <= 0 ? '연습' : isModeKey(k) && !md ? (wait ? '대기' : '모드 정하기') : '도전';
-      const mline = !isModeKey(k) ? null : md ? (md.pid === S.pid ? `🎲 내가 정한 판 · ${modeText(md)}` : `🎲 ${esc(nm(md.pid, md.name))}님이 정한 판`)
-        : pr ? `👑 ${pr.pid === S.pid ? '내' : esc(nm(pr.pid, pr.name)) + '님'} 우선권 · ${Math.ceil(pr.left / 60000)}분 남음` : '🎲 먼저 모드를 정하는 사람이 주인';
-      return `<div class="dcell"><div class="dtop"><b>${dSet(k)}</b><button class="sm ${left > 0 && !capped && !wait ? 'pri' : ''}" data-h="dgo" data-v="${k}">${lab}</button></div>
-        ${mline ? `<div class="dline muted">${mline}</div>` : dPickable(k) ? `<div class="dline muted">${(lv => lv ? `${LV_IC[lv]} ${LEVEL[lv]}` : '난이도: 첫 도전자가 정해요')(dLevel(k, d))}</div>` : ''}
-        <div class="dline">${b ? `<span class="dname" data-h="drank" data-v="${k}">👑 ${esc(nm(b[0], b[1].name))} ${runTime(b[1])}</span>` : `<span class="dname muted" data-h="drank" data-v="${k}">아직 1위 없음</span>`}</div>
-        ${yb ? `<div class="dline muted">${isAtkKey(k) ? '방해꾼' : '어제'} ${esc(nm(yb[0], yb[1].name))}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${k}">리플레이</span>` : ''}</div>` : ''}</div>`;
+    const dCell = k => {  // just the set and its current 1st; everything else is in the popup
+      if (!dIsOpen(k)) return `<div class="dcell dshut" data-h="dcell" data-v="${k}"><b>${dSet(k)}</b><div class="dline muted">🔒 ${String(dOpenHour(k)).padStart(2, '0')}:00</div></div>`;
+      const d = H.day?.[k], b = bestRun(d?.runs);
+      // sets whose difficulty is picked each day show it next to the letter (a secret attack mode only to its setter)
+      const md = isModeKey(k) ? dMode(d) : null, lv = !dPickable(k) ? null : isModeKey(k) ? (md?.pid === S.pid ? md.lv : null) : dLevel(k, d);
+      const tag = !dPickable(k) ? '' : lv ? `${LV_IC[lv]} ${LEVEL[lv]}` : md ? '🎲 비밀' : '';
+      const left = DAILY_TRIES - (d?.tries?.[S.pid] || 0), capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
+      const pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
+      const btn = left <= 0 ? ['연습', ''] : capped ? ['👑', ''] : isModeKey(k) && !md ? (wait ? ['⏳', ''] : ['정하기', 'pri']) : ['도전', 'pri'];
+      return `<div class="dcell" data-h="dcell" data-v="${k}"><div class="dtop"><span class="dttl"><b>${dSet(k)}</b>${tag ? `<span class="dtag">${tag}</span>` : ''}</span><button class="sm ${btn[1]}" data-h="dgo" data-v="${k}">${btn[0]}</button></div><div class="dline ${b ? (b[0] === S.pid ? 'me' : '') : 'muted'}">${b ? `👑 ${esc(nm(b[0], b[1].name))} ${runTime(b[1])}` : '아직 1위 없음'}</div></div>`;
     };
-    const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells">${setsOf().map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
+    const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells" style="grid-template-columns:repeat(${setsOf().length},minmax(0,1fr))">${setsOf().map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
     const nextOpen = Math.min(...keysOf().filter(k => !dIsOpen(k)).map(dOpensIn));
     const prioEnd = Math.min(...keysOf().filter(k => isModeKey(k) && dIsOpen(k) && !dMode(H.day?.[k])).map(k => dPrio(k)?.left ?? Infinity));
     const nextT = Math.min(nextOpen, isFinite(prioEnd) ? prioEnd % 60000 || 60000 : Infinity);  // priority countdown ticks each minute
@@ -1022,6 +1016,11 @@ function renderHome() {
     if (a === 'rkw' && H.rk.wk === 'day') { H.rk.dd = Math.max(0, Math.min(6, (H.rk.dd || 0) + +el.dataset.v)); rankLoad(H, draw); draw(); return; }
     if (a === 'rkw') { const v = el.dataset.v; H.rk.wk = v === 'year' ? 'year' : v === 'week' ? 0 : Math.max(0, Math.min(rankMaxBack(), (H.rk.wk === 'year' ? 0 : H.rk.wk) + +v)); rankLoad(H, draw); draw(); return; }
     if (a === 'drank') { openDaily(el.dataset.v, H.day?.[el.dataset.v]); return; }
+    if (a === 'dcell') {
+      const k = el.dataset.v;
+      if (!dIsOpen(k)) { toast(`${dSet(k)} 세트는 ${String(dOpenHour(k)).padStart(2, '0')}:00에 열려요`); return; }
+      openDaily(k, H.day?.[k], dHomeBox(H, k)); return;
+    }
     if (a === 'yrp') {  // only yesterday's winner can be replayed, so today's answer stays secret
       const yb = bestRun(H.yday?.[el.dataset.v]?.runs); if (!yb?.[1].room) return;
       const g = (await get(ref(db, `games/${yb[1].room}/${yb[1].gid}`))).val();
@@ -1034,7 +1033,8 @@ function renderHome() {
       if (left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP) {  // try is kept for later
         alert(`지금 1위를 ${heldFirsts(H.day)}개 유지 중이에요 👑\n다른 사람에게도 기회를 주세요!\n\n누가 1위를 빼앗으면 남은 세트에 다시 도전할 수 있어요. 도전 기회는 그대로 남아 있어요.`); return;
       }
-      if (left <= 0 && !confirm('오늘 도전 횟수를 다 썼어요.\n같은 퍼즐로 연습할까요? (기록 없음)')) return;
+      const pre = el.dataset.ok === '1';  // came from the set popup, which already showed what starts
+      if (left <= 0 && !pre && !confirm('오늘 도전 횟수를 다 썼어요.\n같은 퍼즐로 연습할까요? (기록 없음)')) return;
       // already 1st in two other sets of this level? then this one can only be a measuring run (not ranked)
       const held = setsOf().map(([sf]) => dBase(df) + sf).filter(k => k !== df && bestRun(H.day?.[k]?.runs)?.[0] === S.pid).length;
       if (left > 0 && !isNewRule() && held >= DAILY_GOLD_CAP) {  // old rule (until 2027-01-01)
@@ -1049,11 +1049,11 @@ function renderHome() {
           if (pr && pr.pid !== S.pid) { alert(`어제 ${dSet(df)} 세트 1위 ${nm(pr.pid, pr.name)}님이 오늘 판을 정할 수 있는 시간이에요 👑\n${Math.ceil(pr.left / 60000)}분 뒤에는 누구나 정할 수 있어요.`); return; }
           await dModeEdit(df); return;  // setting the mode does not start the game
         }
-        if (!confirm(md.pid === S.pid ? `${dName(df)}에 도전할까요?\n내가 정한 판: ${modeText(md)}\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`
+        if (!pre && !confirm(md.pid === S.pid ? `${dName(df)}에 도전할까요?\n내가 정한 판: ${modeText(md)}\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`
           : `오늘 ${dName(df)} 세트는 ${nm(md.pid, md.name)}님이 정한 판이에요 🎲\n어떤 판인지는 게임에 들어가야 공개돼요.\n\n도전할까요? 기회는 하루 한 번이에요.`)) return;
       }
       else if (left > 0 && dPickable(df) && !dLevel(df, H.day?.[df])) { if (!(await dPickLevel(df, H.day?.[df]))) return; }
-      else if (left > 0 && !confirm(`${dName(df)} 오늘의 퍼즐에 도전할까요?${dPickable(df) ? `\n난이도: ${LEVEL[dLevel(df, H.day?.[df])]}` : ''}\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`)) return;
+      else if (left > 0 && !pre && !confirm(`${dName(df)} 오늘의 퍼즐에 도전할까요?${dPickable(df) ? `\n난이도: ${LEVEL[dLevel(df, H.day?.[df])]}` : ''}\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`)) return;
       location.href = `?solo&daily=${df}${left <= 0 ? '&practice' : ''}`; return;
     }
     if (a === 'make' || a === 'solo') {
@@ -1066,6 +1066,7 @@ function renderHome() {
       } catch (err) { toast('방 만들기 실패: ' + (err.code || err.message)); }
     }
   };
+  H_ref.act = (h, v) => { const f = document.createElement('span'); f.dataset.h = h; f.dataset.v = v; f.dataset.ok = '1'; f.hidden = true; $app.appendChild(f); f.click(); f.remove(); };
   S.redraw = draw;
   onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); setTimeout(() => sweepStale(H.rooms), 3000); });
   setInterval(() => sweepStale(H.rooms), 10 * 60000);
@@ -1275,7 +1276,30 @@ $ov.addEventListener('click', e => {
   const el = e.target.closest('[data-lvp]'); if (!el || !S.lvPick) return;
   e.stopPropagation(); S.lvPick(el.dataset.lvp || null);
 });
-async function openDaily(df, d) {
+// status, yesterday's 1st and the one action button for a set, shown in its popup from home
+function dHomeBox(H, k) {
+  const d = H.day?.[k] || {}, yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
+  const capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
+  const md = isModeKey(k) ? dMode(d) : null, pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
+  const lv = !isModeKey(k) ? dLevel(k, d) : null;
+  const info = [
+    isModeKey(k) ? (md ? (md.pid === S.pid ? `🎲 내가 정한 판 · ${modeText(md)}` : `🎲 ${esc(nm(md.pid, md.name))}님이 정한 판 · 게임에 들어가야 공개돼요`)
+      : pr ? `👑 어제 1위 ${pr.pid === S.pid ? '(나)' : esc(nm(pr.pid, pr.name)) + '님'}이 판을 정할 수 있는 시간 · ${Math.ceil(pr.left / 60000)}분 남음` : '🎲 아직 판이 안 정해졌어요 · 먼저 정하는 사람이 주인')
+      : lv ? `${LV_IC[lv]} ${LEVEL[lv]}${isHidKey(k) ? ' · 🙈 틀려도 알려 주지 않아요' : ''}` : '난이도: 첫 도전자가 정해요',
+    left > 0 && !capped && !wait ? '기회는 하루 한 번 · 시작하면 나가도 다시 도전할 수 없어요' : null
+  ].filter(Boolean).map(t => `<div class="muted" style="font-size:13px;margin:2px 0">${t}</div>`).join('');
+  const [label, cls] = left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
+    : isModeKey(k) && !md ? (wait ? [`⏳ ${Math.ceil(pr.left / 60000)}분 뒤 누구나 정할 수 있어요`, ''] : ['🎲 오늘의 판 정하기', 'pri'])
+    : dPickable(k) && !isModeKey(k) && !lv ? ['난이도 정하고 도전하기', 'pri'] : ['도전하기', 'pri'];
+  const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
+    <div class="row" style="font-size:14px"><span>${avHTML(yb[1].av, null, 22)} ${esc(nm(yb[0], yb[1].name))} · ${runTime(yb[1])}</span>${yb[1].room ? `<button class="sm" data-dpo="yrp" data-v="${k}">리플레이</button>` : ''}</div>` : '';
+  return { info, yest, btn: `<button class="${cls}" data-dpo="dgo" data-v="${k}" style="width:100%;margin-top:12px">${label}</button>` };
+}
+$ov.addEventListener('click', e => {
+  const el = e.target.closest('[data-dpo]'); if (!el || !H_ref.act) return;
+  e.stopPropagation(); $ov.style.display = 'none'; H_ref.act(el.dataset.dpo, el.dataset.v);
+});
+async function openDaily(df, d, box = null) {
   const runs = Object.entries(d?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
   // tried today but no finished run: gave up, or still playing
   const meas = Object.entries(d?.meas || {}).sort((a, b) => a[1].totalSec - b[1].totalSec);
@@ -1283,11 +1307,13 @@ async function openDaily(df, d) {
   await nmLoad([...runs.map(x => x[0]), ...others, ...meas.map(x => x[0]), ...Object.values(d?.hist || {}).map(h => h.pid)]);
   const names = Object.fromEntries(others.map(pid => [pid, nm(pid, d?.quit?.[pid]?.name)]));
   const hist = Object.values(d?.hist || {}).sort((a, b) => a.at - b.at);
-  $ov.innerHTML = `<div class="in"><div class="top"><b>오늘의 ${dName(df)} 순위</b><button class="sm" data-rp="close">닫기</button></div>
+  $ov.innerHTML = `<div class="in"><div class="top"><b>${box ? dName(df) : `오늘의 ${dName(df)} 순위`}</b><button class="sm" data-rp="close">닫기</button></div>
+    ${box ? box.info + '<div class="muted" style="margin:12px 0 4px">오늘 기록</div>' : ''}
     ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
     ${meas.length ? `<div class="muted" style="margin:10px 0 4px">📏 측정 기록 (1위 양보 · 순위 제외)</div>${meas.map(([pid, r]) => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span><span class="muted">${runTime(r)} · ${clock(r.at)}</span></div>`).join('')}` : ''}
     ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] || !d?.start?.[pid] || realNow() - d.start[pid] > DSTALE ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : (!d?.start?.[pid] || realNow() - d.start[pid] > DSTALE) ? '중단' : '도전 중 · ' + clock(d.start[pid])}</span>${isAdmin() && admRetry() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
-    ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}</div>`;
+    ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}
+    ${box ? box.yest + box.btn : ''}</div>`;
   $ov.style.display = 'block';
 }
 
@@ -2061,6 +2087,20 @@ async function place(i, n) {
   }
 }
 
+// wipe what I entered and go back to my starting board; the clock and mistakes keep running
+function resetBoard() {
+  const g = curGame(), p = me(), gid = S.gameId;
+  if (!g || !p || p.state !== 'playing' || now() < g.startAt) return;
+  const pz = puzOf(g, p), t = r1((now() - g.startAt) / 1000);
+  // team mode: cells handed over as help or shared by teammates stay
+  const keep = new Set([...String(p.cf || '').split(',').filter(Boolean).map(Number), ...(isTeam(g) ? Object.keys(g.tfill?.[shareOf(g, S.pid)] || {}).map(Number) : [])]);
+  const cells = [...Array(81).keys()].filter(i => pz[i] === '.' && p.board[i] !== '.' && !keep.has(i));
+  const nb = p.board.split(''); cells.forEach(i => nb[i] = '.');
+  if (!cells.length) return toast('지울 숫자가 없어요');
+  for (const i of cells) push(ref(db, `moves/${S.room}/${gid}/${S.pid}`), { t, c: i, v: 0 });  // keeps replays right
+  update(ref(db, `games/${S.room}/${gid}/players/${S.pid}`), { board: nb.join(''), filled: nb.filter(c => c !== '.').length, lastAt: serverTimestamp() }).catch(() => toast('저장 실패'));
+  S.sel = null; S.sticky = null; toast('처음 판으로 돌아왔어요'); render();
+}
 function tapCell(i) {
   const p = me(); if (!p || p.state !== 'playing') return;
   if (S.sticky) { S.sel = null; place(i, S.sticky); render(); }
@@ -2263,7 +2303,7 @@ function viewPlay(g, p) {
     extra += `<div class="atk"><span>방해권: ${S.token ? ATK[S.token] : '없음 (줄·묶음 완성 시 획득)'}</span>${S.token ? (ahead ? `<button class="sm pri" data-act="attack">${btn}</button>` : `<span class="muted">${isTeam(g) ? '보낼 상대 없음' : '추월당하면 사용 가능'}</span>`) : ''}</div>`;
   }
   return `<div class="top"><div><span class="timer" id="timer">0:00</span><span class="pen" id="pen"></span></div>
-      <div><button class="sm danger" data-act="giveup">포기</button></div></div>
+      <div><button class="sm" data-act="reset">리셋</button> <button class="sm danger" data-act="giveup">포기</button></div></div>
     ${rulesHTML(g)}
     <div class="idle" id="idle"></div>${extra}
     <div class="playarea">
@@ -2610,6 +2650,7 @@ $app.addEventListener('click', e => {
   const a = el.dataset.act;
   if (a === 'cell') tapCell(+el.dataset.i);
   else if (a === 'num') tapNum(+el.dataset.n);
+  else if (a === 'reset') { if (confirm('입력한 숫자를 모두 지우고 처음 판으로 돌아갈까요?\n시간과 틀린 횟수는 그대로예요.')) resetBoard(); }
   else if (a === 'giveup') { if (confirm('포기할까요? 이번 판은 순위와 점수가 없습니다.')) giveUp(false); }
   else if (a === 'leave') leaveRoom();
   else if (a === 'copy') { navigator.clipboard?.writeText(roomLink()).then(() => toast('링크를 복사했습니다'), () => prompt('링크를 복사하세요', roomLink())); }
