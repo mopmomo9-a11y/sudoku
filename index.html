@@ -51,6 +51,8 @@ label{display:block;font-size:13px;color:var(--tx2);margin:10px 0 4px}
 .cell.sf.same,.cell.gv.same{box-shadow:inset 0 0 0 2px #8fa0bf}
 .cell.flash{animation:flash 1.2s ease-out}@keyframes flash{0%{background:#9fdcc8;transform:scale(1.12)}100%{transform:scale(1)}}
 .cell.sel{box-shadow:inset 0 0 0 2px var(--ac)}
+.cell.k{position:relative}.kc{position:absolute;border:0 dashed var(--tx2);pointer-events:none;opacity:.75}
+.ks{position:absolute;top:2px;left:3px;font-size:max(9px,calc(var(--bw) / 9 * .22));font-weight:600;line-height:1;color:var(--tx2);pointer-events:none}
 .padwrap{position:relative;margin:12px 0}
 .pad{display:grid;grid-template-columns:repeat(9,1fr);gap:4px}
 .pad{--bw:min(calc(100vw - 24px),456px)}
@@ -385,10 +387,98 @@ const SD = (() => {
     }
     return toStr(p);
   }
+  // ---------- killer sudoku: cages with sums, few or no givens ----------
+  // [largest cage, extra givens after the puzzle is unique]
+  const KLV = { easy: [3, 24], normal: [4, 12], normal2: [4, 6], hard: [5, 0], hard2: [5, 0], expert: [6, 0] };
+  function cagesOf(full, maxSize) {
+    const cage = Array(81).fill(-1), out = [];
+    const nb = i => [i - 9, i + 9, COL(i) ? i - 1 : -1, COL(i) < 8 ? i + 1 : -1].filter(j => j >= 0 && j < 81);
+    for (const i of shuffle([...Array(81).keys()])) {
+      if (cage[i] >= 0) continue;
+      const id = out.length, cells = [i]; let used = 1 << full[i]; cage[i] = id;
+      const want = 1 + Math.min(maxSize - 1, Math.floor(Math.random() * Math.random() * maxSize + Math.random() * 2));
+      while (cells.length < want) {
+        const opts = cells.flatMap(nb).filter(j => cage[j] < 0 && !(used & (1 << full[j])));
+        if (!opts.length) break;
+        const j = opts[(Math.random() * opts.length) | 0]; cage[j] = id; cells.push(j); used |= 1 << full[j];
+      }
+      out.push(cells);
+    }
+    // merge lonely single cells into a neighbour cage when possible (fewer 1-cell cages)
+    for (const cells of out) if (cells.length === 1 && Math.random() < 0.7) {
+      const i = cells[0];
+      for (const j of nb(i)) {
+        const o = out[cage[j]]; if (o === cells || o.length >= maxSize) continue;
+        if (o.some(k => full[k] === full[i])) continue;
+        o.push(i); cage[i] = cage[j]; cells.length = 0; break;
+      }
+    }
+    return out.filter(c => c.length).map(c => ({ c: c.sort((a, b) => a - b), s: c.reduce((a, k) => a + full[k], 0) }));
+  }
+  // count solutions (up to 2) under cage rules; gives up after `budget` steps (treated as not unique)
+  function ksolve(grid, cages, budget = 60000) {
+    const g = grid.slice(), rows = Array(9).fill(0), cols = Array(9).fill(0), boxes = Array(9).fill(0);
+    const cid = Array(81).fill(-1), left = cages.map(c => c.s), empty = cages.map(c => c.c.length), used = cages.map(() => 0);
+    cages.forEach((c, n) => c.c.forEach(i => cid[i] = n));
+    for (let i = 0; i < 81; i++) if (g[i]) { const b = 1 << g[i]; rows[ROW(i)] |= b; cols[COL(i)] |= b; boxes[BOX(i)] |= b; const n = cid[i]; left[n] -= g[i]; empty[n]--; used[n] |= b; }
+    const fits = (n, d) => {  // can the rest of cage n still add up after putting d?
+      const rest = left[n] - d, k = empty[n] - 1, free = ~(used[n] | (1 << d)) & 0x3FE;
+      if (k === 0) return rest === 0;
+      let lo = 0, hi = 0, a = 0, b = 0;
+      for (let x = 1; x <= 9 && a < k; x++) if (free & (1 << x)) { lo += x; a++; }
+      for (let x = 9; x >= 1 && b < k; x--) if (free & (1 << x)) { hi += x; b++; }
+      return a === k && rest >= lo && rest <= hi;
+    };
+    let count = 0, steps = 0, sol = null;
+    function rec() {
+      if (++steps > budget) return true;
+      let best = -1, bestMask = 0, bestN = 10;
+      for (let i = 0; i < 81; i++) {
+        if (g[i]) continue;
+        let m = ~(rows[ROW(i)] | cols[COL(i)] | boxes[BOX(i)] | used[cid[i]]) & 0x3FE, n = 0;
+        for (let d = 1; d <= 9; d++) if (m & (1 << d)) { if (fits(cid[i], d)) n++; else m &= ~(1 << d); }
+        if (n < bestN) { bestN = n; best = i; bestMask = m; if (n <= 1) break; }
+      }
+      if (best < 0) { count++; if (!sol) sol = g.slice(); return count >= 2; }
+      if (!bestN) return false;
+      const r = ROW(best), c = COL(best), x = BOX(best), n = cid[best];
+      for (let d = 1; d <= 9; d++) {
+        if (!(bestMask & (1 << d))) continue;
+        const b = 1 << d; g[best] = d; rows[r] |= b; cols[c] |= b; boxes[x] |= b; used[n] |= b; left[n] -= d; empty[n]--;
+        if (rec()) return true;
+        g[best] = 0; rows[r] &= ~b; cols[c] &= ~b; boxes[x] &= ~b; used[n] &= ~b; left[n] += d; empty[n]++;
+      }
+      return false;
+    }
+    rec();
+    return { count: steps > budget ? 2 : count, sol };
+  }
+  function kOnce(maxSize) {
+    const full = solve(Array(81).fill(0), 1, true).solution, cages = cagesOf(full, maxSize), p = Array(81).fill(0);
+    for (let guard = 0; guard < 40; guard++) {
+      const r = ksolve(p, cages);
+      if (r.count === 1) return { full, cages, p, n: p.filter(Boolean).length };
+      // add a given where another solution differs (or anywhere empty if the search ran out)
+      const diff = r.sol ? [...Array(81).keys()].filter(i => !p[i] && r.sol[i] !== full[i]) : [];
+      const pool = diff.length ? diff : [...Array(81).keys()].filter(i => !p[i]);
+      const i = pool[(Math.random() * pool.length) | 0]; p[i] = full[i];
+    }
+    return null;
+  }
+  function killer(level) {
+    const [maxSize, extra] = KLV[level] || KLV.normal, t0 = Date.now();
+    let best = null;
+    while (!best || (Date.now() - t0 < 1500 && best.n > 4)) {  // keep the try that needed the fewest givens
+      const r = kOnce(maxSize); if (r && (!best || r.n < best.n)) best = r;
+    }
+    const { full, cages, p } = best;
+    for (const i of shuffle([...Array(81).keys()].filter(i => !p[i])).slice(0, extra)) p[i] = full[i];
+    return { puzzle: toStr(p), solution: toStr(full), cages };
+  }
   const toStr = a => a.map(v => v || '.').join('');
   const fromStr = s => s.split('').map(c => c === '.' ? 0 : +c);
   const solveStr = s => toStr(solve(fromStr(s), 2).solution);
-  return { solve, generate, carve, shuffle, toStr, fromStr, solveStr, ROW, COL, BOX };
+  return { solve, killer, ksolve, generate, carve, shuffle, toStr, fromStr, solveStr, ROW, COL, BOX };
 })();
 // ===== SUDOKU END =====
 
@@ -404,6 +494,7 @@ const LV_IC = { easy: '🌱', normal: '🌿', normal2: '🌳', hard: '🔥', har
 function rulesOf(g) {
   const st = g.settings || {}, out = [];
   out.push([LV_IC[st.difficulty] || '🧩', LEVEL[st.difficulty] || '', `난이도 ${LEVEL[st.difficulty] || ''}`]);
+  if (st.kind === 'killer') out.push(['🧮', '킬러', '킬러 스도쿠: 점선으로 묶인 칸의 합이 모서리 숫자와 같아야 하고, 한 묶음 안에는 같은 숫자가 없어요.']);
   out.push(st.reveal === 'hidden' ? ['🙈', '숨김', '정답 숨김: 다 채울 때까지 맞았는지 알려 주지 않아요. 끝나고 틀린 칸으로 실수를 매겨요.'] : ['✅', '즉시', '즉시 확인: 틀리면 바로 빨갛게 표시되고, 맞힌 칸은 잠겨요.']);
   if (st.timePenalty) out.push(['⏱️', '벌칙', '시간 벌칙: 틀릴 때마다 30초, 60초, 90초…씩 늘어나며 기록에 더해져요.']);
   if (st.inputLock && st.reveal !== 'hidden') out.push(['🔒', '잠금', '입력 제한: 틀리면 20초 동안 숫자를 넣을 수 없어요.']);
@@ -561,10 +652,15 @@ function progressOf(g, v) {
 const DAILY = ['normal', 'hard', 'expert', 'hardatk', 'hidden'], DAILY_TRIES = 1, DAILY_GOLD_CAP = 2;
 // three daily puzzles per level: set A uses the level key, B adds "_b", C adds "_c".
 // A opens at 00:00, B at 08:00, C at 16:00 (KST); once open, a set stays open until midnight.
-const SETS = [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
-const DKEYS = DAILY.flatMap(df => SETS.map(([sf]) => df + sf));
+// from 2027-01-02: only A (00:00) and B (12:00), and nobody may hold more than DAILY_HOLD_CAP firsts at once
+const NEW_SETS_FROM = 'd20270102', DAILY_HOLD_CAP = 8;
+const isNewRule = (day = dayKey()) => day >= NEW_SETS_FROM;
+const setsOf = (day = dayKey()) => isNewRule(day) ? [['', 'A', 0], ['_b', 'B', 12]] : [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
+const keysOf = (day = dayKey()) => DAILY.flatMap(df => setsOf(day).map(([sf]) => df + sf));
+const ALL_KEYS = DAILY.flatMap(df => ['', '_b', '_c'].map(sf => df + sf));  // every key a past day may hold
+const heldFirsts = day => keysOf().filter(k => bestRun(day?.[k]?.runs)?.[0] === S.pid).length;
 const dBase = k => String(k).replace(/_[bc]$/, ''), dSet = k => /_c$/.test(k) ? 'C' : /_b$/.test(k) ? 'B' : 'A';
-const dOpenHour = k => SETS.find(x => x[1] === dSet(k))[2];
+const dOpenHour = k => setsOf().find(x => x[1] === dSet(k))?.[2] ?? 24;
 const kstMs = () => (realNow() + 9 * 3600000) % 86400000;  // ms since midnight, Korea time
 const dIsOpen = k => kstMs() >= dOpenHour(k) * 3600000;
 const dOpensIn = k => Math.max(0, dOpenHour(k) * 3600000 - kstMs());
@@ -879,13 +975,14 @@ function renderHome() {
           <div class="dline muted">${String(dOpenHour(k)).padStart(2, '0')}:00 오픈</div><div class="dline muted">${h ? h + '시간 ' : ''}${m}분 뒤</div></div>`;
       }
       const d = H.day?.[k] || {}, b = bestRun(d.runs), yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
-      return `<div class="dcell"><div class="dtop"><b>${dSet(k)}</b><button class="sm ${left > 0 ? 'pri' : ''}" data-h="dgo" data-v="${k}">${left > 0 ? '도전' : '연습'}</button></div>
+      const capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
+      return `<div class="dcell"><div class="dtop"><b>${dSet(k)}</b><button class="sm ${left > 0 && !capped ? 'pri' : ''}" data-h="dgo" data-v="${k}">${capped ? `👑 ${DAILY_HOLD_CAP}개` : left > 0 ? '도전' : '연습'}</button></div>
         ${dPickable(k) ? `<div class="dline muted">${(lv => lv ? `${LV_IC[lv]} ${LEVEL[lv]}` : '난이도: 첫 도전자가 정해요')(dLevel(k, d))}</div>` : ''}
         <div class="dline">${b ? `<span class="dname" data-h="drank" data-v="${k}">👑 ${esc(nm(b[0], b[1].name))} ${runTime(b[1])}</span>` : `<span class="dname muted" data-h="drank" data-v="${k}">아직 1위 없음</span>`}</div>
         ${yb ? `<div class="dline muted">${isAtkKey(k) ? '방해꾼' : '어제'} ${esc(nm(yb[0], yb[1].name))}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${k}">리플레이</span>` : ''}</div>` : ''}</div>`;
     };
-    const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells">${SETS.map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
-    const nextOpen = Math.min(...DKEYS.filter(k => !dIsOpen(k)).map(dOpensIn));
+    const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells">${setsOf().map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
+    const nextOpen = Math.min(...keysOf().filter(k => !dIsOpen(k)).map(dOpensIn));
     clearTimeout(H.openT); if (isFinite(nextOpen)) H.openT = setTimeout(draw, Math.min(nextOpen + 500, 60000));
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
       <div class="card"><div class="row" style="margin-bottom:12px"><span class="greet">${greetHTML()}</span></div>
@@ -893,7 +990,7 @@ function renderHome() {
         ${(gi => gi ? ''
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
       </div>
-      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번</span></div>${dRows}</div>
+      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
       ${rankCard(H, statsHTML)}`;
   };
@@ -918,10 +1015,13 @@ function renderHome() {
     if (a === 'dgo') {
       if (!dIsOpen(el.dataset.v)) { toast(`${dSet(el.dataset.v)} 세트는 ${String(dOpenHour(el.dataset.v)).padStart(2, '0')}:00에 열려요`); return; }
       const df = el.dataset.v, left = DAILY_TRIES - (H.day?.[df]?.tries?.[S.pid] || 0);
+      if (left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP) {  // try is kept for later
+        alert(`지금 1위를 ${heldFirsts(H.day)}개 유지 중이에요 👑\n다른 사람에게도 기회를 주세요!\n\n누가 1위를 빼앗으면 남은 세트에 다시 도전할 수 있어요. 도전 기회는 그대로 남아 있어요.`); return;
+      }
       if (left <= 0 && !confirm('오늘 도전 횟수를 다 썼어요.\n같은 퍼즐로 연습할까요? (기록 없음)')) return;
       // already 1st in two other sets of this level? then this one can only be a measuring run (not ranked)
-      const held = SETS.map(([sf]) => dBase(df) + sf).filter(k => k !== df && bestRun(H.day?.[k]?.runs)?.[0] === S.pid).length;
-      if (left > 0 && held >= DAILY_GOLD_CAP) {
+      const held = setsOf().map(([sf]) => dBase(df) + sf).filter(k => k !== df && bestRun(H.day?.[k]?.runs)?.[0] === S.pid).length;
+      if (left > 0 && !isNewRule() && held >= DAILY_GOLD_CAP) {  // old rule (until 2027-01-01)
         if (!confirm(`이미 ${DLABEL[dBase(df)]}에서 1위가 ${held}개 있어요 🥇🥇\n다른 사람에게 양보해 주세요!\n\n지금 하면 ${dSet(df)} 세트는 순위·메달에 들어가지 않는 측정용 기록으로만 남고, 도전 기회는 사용돼요.\n다른 세트에서 추월당하면 그때 기록용으로 도전할 수 있어요.\n\n측정용으로 진행할까요?`)) return;
         if (!(await dPickLevel(df, H.day?.[df]))) return;
         location.href = `?solo&daily=${df}&meas`; return;
@@ -993,7 +1093,7 @@ function rankLoad(H, draw) {
 // medal tally for one day from its sets' runs, shaped like medals/{week}
 function dayMedals(day) {
   const out = {};
-  for (const k of DKEYS) {
+  for (const k of ALL_KEYS) {
     const runs = Object.entries(day?.[k]?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
     runs.slice(0, 2).forEach(([pid, r], i) => {
       const o = out[pid] = out[pid] || { name: r.name, av: r.av }, lv = dBase(k);
@@ -1047,7 +1147,7 @@ async function settleDaily() {
       const day = dayKey(back);
       if (day < MEDAL_FROM || done[day]) continue;
       const data = (await get(ref(db, `daily/${day}`))).val() || {};
-      for (const k of DKEYS) {
+      for (const k of ALL_KEYS) {
         const runs = Object.entries(data[k]?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
         if (!runs.length || data[k].award) continue;
         const aw = { g: runs[0][0], ...(runs[1] ? { s: runs[1][0] } : {}) };
@@ -1286,7 +1386,7 @@ async function enterLocal() {
 }
 async function startDaily() {
   const df = S.daily.diff, day = dayKey();
-  if (!DKEYS.includes(df) || !dIsOpen(df)) { location.href = location.pathname; return; }
+  if (!keysOf(day).includes(df) || !dIsOpen(df)) { location.href = location.pathname; return; }
   $app.innerHTML = '<p class="muted">오늘의 퍼즐 불러오는 중…</p>';
   try {
     let pz = (await get(ref(db, `daily/${day}/${df}/puzzle`))).val();
@@ -1908,6 +2008,7 @@ async function startGame(opts = {}) {
   if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
   st.ghost = false;
   if (S.solo) { st.attack = false; st.rankAlert = false; }
+  if (!S.solo || S.daily || st.kind !== 'killer') delete st.kind;  // killer sudoku: solo only for now
   const btn = document.getElementById('startBtn'); if (btn) { btn.disabled = true; btn.textContent = '퍼즐 만드는 중…'; }
   await new Promise(r => setTimeout(r, 30));
   try {
@@ -1931,7 +2032,8 @@ async function startGame(opts = {}) {
       }
       gdata = { puzzle: gen.puzzle, sol: gen.solution, teams, puz, shared: shared.sort((a, b) => a - b) };
       if (ids.length === st.team) gdata.shareAll = true;
-    } else { st.team = 0; gdata = { puzzle: opts.puzzle || SD.generate(st.difficulty).puzzle }; }
+    } else if (st.kind === 'killer') { st.team = 0; const k = SD.killer(st.difficulty); gdata = { puzzle: k.puzzle, sol: k.solution, cages: k.cages }; }
+    else { st.team = 0; gdata = { puzzle: opts.puzzle || SD.generate(st.difficulty).puzzle }; }
     const gid = push(ref(db, `games/${S.room}`)).key;
     const startAt = Math.round(now()) + 4000;
     Object.assign(gdata, { host: S.pid, settings: st, startAt, status: 'playing' });
@@ -1952,6 +2054,8 @@ function boardHTML(bs, puzzle, o = {}) {
   const sel = o.sel ?? null, hi = o.hi || null, fog = o.fx ? fxActive('fog') : null, wave = o.fx ? fxActive('shake') : null;
   const wt = wave ? (Date.now() - (wave.at || 0)) % 900 : 0;
   let h = `<div class="board ${wave ? 'wave' : ''}">`;
+  const cg = o.cages ? Array(81).fill(-1) : null, lab = {};
+  if (cg) Object.values(o.cages).forEach((c, n) => { const cc = Object.values(c.c || {}); cc.forEach(i => cg[i] = n); lab[Math.min(...cc)] = c.s; });  // stored data may come back as objects
   for (let b = 0; b < 9; b++) {
     h += `<div class="box ${fog && fog.box === b ? 'fog' : ''}">`;
     for (let k = 0; k < 9; k++) {
@@ -1963,7 +2067,14 @@ function boardHTML(bs, puzzle, o = {}) {
       if (o.sf && o.sf.has(i)) cl.push('sf'); else if (o.gv && o.gv.has(i)) cl.push('gv');
       if (o.flash && o.flash.has(i)) cl.push('flash');
       if (i === sel) cl.push('sel');
-      h += `<div class="${cl.join(' ')}" ${o.click ? `data-act="cell" data-i="${i}"` : ''}${wave ? ` style="animation-delay:-${wt + 900 - (c * 70 + r * 35) % 900}ms"` : ''}>${ch === '.' ? '' : ch}</div>`;
+      let kc = '';
+      if (cg) {  // killer cage: dashed outline inside the cells, sum in the cage's first cell
+        cl.push('k');
+        const same = j => j >= 0 && j < 81 && cg[j] === cg[i];
+        const t = same(i - 9), bt = same(i + 9), l = c > 0 && same(i - 1), rr = c < 8 && same(i + 1);
+        kc = `<i class="kc" style="top:${t ? 0 : 2}px;bottom:${bt ? 0 : 2}px;left:${l ? 0 : 2}px;right:${rr ? 0 : 2}px;border-width:${t ? 0 : 1}px ${rr ? 0 : 1}px ${bt ? 0 : 1}px ${l ? 0 : 1}px"></i>${lab[i] != null ? `<small class="ks">${lab[i]}</small>` : ''}`;
+      }
+      h += `<div class="${cl.join(' ')}" ${o.click ? `data-act="cell" data-i="${i}"` : ''}${wave ? ` style="animation-delay:-${wt + 900 - (c * 70 + r * 35) % 900}ms"` : ''}>${kc}${ch === '.' ? '' : ch}</div>`;
     }
     h += '</div>';
   }
@@ -2069,7 +2180,7 @@ function viewPlay(g, p) {
     ${rulesHTML(g)}
     <div class="idle" id="idle"></div>${extra}
     <div class="playarea">
-    <div style="position:relative">${boardHTML(p.board, puzOf(g, p), Object.assign({ sel: S.sel, hi, sol: instant ? S.solStr : null, click: true, fx: true }, bo))}${inkHTML()}</div>
+    <div style="position:relative">${boardHTML(p.board, puzOf(g, p), Object.assign({ sel: S.sel, hi, sol: instant ? S.solStr : null, click: true, fx: true, cages: g.cages }, bo))}${inkHTML()}</div>
     <div class="padwrap"><div class="pad ${fxActive('pad') ? 'mix' : ''}">${pad}</div><div class="lock" id="lock" style="display:none"></div></div>
     <div class="cd" id="cd"><b id="cdN"></b>${rulesHTML(g, true)}<em>${esc(cdQuote(g))}</em></div></div>
     ${playersHTML(g)}`;
@@ -2096,7 +2207,7 @@ function viewWatch(g, p) {
     ${others.length ? `<div class="chips" style="margin-bottom:8px">${chips}</div>` : ''}
     ${t ? `<div class="row muted"><span>${esc(t.name)} · ${t.state === 'playing' ? '진행 중' : t.state === 'done' ? '완료' : '포기'}</span><span>${t.filled || 0}/81</span></div>
       <div class="bar"><div style="width:${((t.filled || 0) / 81 * 100).toFixed(0)}%"></div></div>
-      ${boardHTML(t.board, puzOf(g, t), { sol: hidden ? null : S.solStr })}` : ''}
+      ${boardHTML(t.board, puzOf(g, t), { sol: hidden ? null : S.solStr, cages: g.cages })}` : ''}
     <div style="height:12px"></div>${playersHTML(g)}`;
 }
 
@@ -2123,7 +2234,8 @@ function setupHTML() {
     <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한 20초')}</div>
     <label>재미 옵션</label><div class="chips">${tg('attack', '방해 모드 (상대 팀 전원)')}</div>
     <div class="row" style="margin-top:14px"><button data-act="cancelsetup" style="flex:1">취소</button><button class="pri" id="startBtn" data-act="start" style="flex:2">시작</button></div></div>`;
-  return `<div class="card"><b>새 게임 설정</b>${modeHTML}
+  const kindHTML = S.solo && !S.daily ? `<label>게임 종류</label><div class="chips"><span class="chip ${s.kind === 'killer' ? '' : 'on'}" data-act="set" data-k="kind" data-v="classic">일반</span>${ch('kind', 'killer', '🧮 킬러')}</div>${s.kind === 'killer' ? '<p class="muted" style="margin:6px 0 0">점선으로 묶인 칸의 합이 모서리 숫자와 같아야 해요. 한 묶음 안에는 같은 숫자가 들어갈 수 없어요.</p>' : ''}` : '';
+  return `<div class="card"><b>새 게임 설정</b>${modeHTML}${kindHTML}
     <label>난이도</label><div class="chips">${Object.keys(LEVEL).map(k => ch('difficulty', k, LEVEL[k])).join('')}</div>
     <label>오답 표시</label><div class="chips">${ch('reveal', 'instant', '즉시 (빨간 칸)')}${ch('reveal', 'hidden', '숨김 (끝나고 공개)')}</div>
     <label>오답 벌칙 (복수 선택)</label><div class="chips">${tg('timePenalty', '시간 벌칙 30·60·90초…')}${tg('inputLock', '입력 제한 20초')}</div>
@@ -2653,7 +2765,7 @@ function drawReplay(full) {
       <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.</p></div>`;
     document.getElementById('rpRange').oninput = e => { rp.t = +e.target.value; drawReplay(false); };
   }
-  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.pz || rp.g.puzzle, { sol: rp.sol });
+  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.pz || rp.g.puzzle, { sol: rp.sol, cages: rp.g.cages });
   document.getElementById('rpTime').textContent = fmt(rp.t) + ' / ' + fmt(rp.max);
   document.getElementById('rpRange').value = rp.t;
   document.getElementById('rpPlay').textContent = rp.playing ? '일시정지' : '재생';
