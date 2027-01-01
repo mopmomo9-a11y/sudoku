@@ -673,6 +673,15 @@ const DPICK = { hardatk: ['normal', 'normal2', 'hard', 'hard2', 'expert'], hidde
 const dPickable = k => !!DPICK[dBase(k)];
 // difficulty of a set: fixed for plain levels; chosen for pickable ones (attack puzzles made before the choice existed were 'hard')
 const dLevel = (k, d) => !dPickable(k) ? dBase(k) : d?.level?.lv && DPICK[dBase(k)].includes(d.level.lv) ? d.level.lv : d?.puzzle ? 'hard' : null;
+// from 2027-01-02 the attack sets get a secret mode: yesterday's 1st of the set may set it during the first 30 minutes, then anyone
+const DMODE_PRIO = 30 * 60000;
+const isModeKey = (k, day = dayKey()) => isAtkKey(k) && isNewRule(day);
+const dMode = d => d?.level?.mode ? d.level : null;
+const dPrio = k => { const yb = bestRun(H_ref.h?.yday?.[k]?.runs); if (!yb) return null;
+  const left = dOpenHour(k) * 3600000 + DMODE_PRIO - kstMs(); return left > 0 ? { pid: yb[0], name: yb[1].name, left } : null; };
+const modeText = m => [LEVEL[m.lv], m.kind === 'killer' ? '🧮 킬러' : '일반', m.lock ? '입력 제한' : null,
+  (m.atk || []).map(t => ATK[t].split(' ')[0]).join(''), m.shield === false ? '보호막 없음' : '보호막'].filter(Boolean).join(' · ');
+const H_ref = {};  // H_ref.h: the home state, so helpers can see yesterday's results
 const ATK_GAP = 15, ATK_EVERY = 40;  // seconds: minimum gap between scheduled attacks / fallback interval
 const realNow = () => Date.now() + S.offset;
 const dayKey = (back = 0) => { const d = new Date(realNow() + 9 * 3600000 - back * 86400000); return 'd' + d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0'); };
@@ -957,6 +966,7 @@ function greetHTML() {
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
   const H = { rooms: {}, stats: {}, bdg: {}, rk: { tab: 'battle', lv: 'all', wk: 0 }, cache: {} };
+  H_ref.h = H;
   const draw = () => {
     const live = Object.entries(H.rooms).filter(([, r]) => !r.solo && r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000)
       .sort((a, b) => b[1].online - a[1].online);
@@ -976,14 +986,20 @@ function renderHome() {
       }
       const d = H.day?.[k] || {}, b = bestRun(d.runs), yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
       const capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
-      return `<div class="dcell"><div class="dtop"><b>${dSet(k)}</b><button class="sm ${left > 0 && !capped ? 'pri' : ''}" data-h="dgo" data-v="${k}">${capped ? `👑 ${DAILY_HOLD_CAP}개` : left > 0 ? '도전' : '연습'}</button></div>
-        ${dPickable(k) ? `<div class="dline muted">${(lv => lv ? `${LV_IC[lv]} ${LEVEL[lv]}` : '난이도: 첫 도전자가 정해요')(dLevel(k, d))}</div>` : ''}
+      const md = isModeKey(k) ? dMode(d) : null, pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
+      const lab = capped ? `👑 ${DAILY_HOLD_CAP}개` : left <= 0 ? '연습' : isModeKey(k) && !md ? (wait ? '대기' : '모드 정하기') : '도전';
+      const mline = !isModeKey(k) ? null : md ? (md.pid === S.pid ? `🎲 내가 정한 판 · ${modeText(md)}` : `🎲 ${esc(nm(md.pid, md.name))}님이 정한 판`)
+        : pr ? `👑 ${pr.pid === S.pid ? '내' : esc(nm(pr.pid, pr.name)) + '님'} 우선권 · ${Math.ceil(pr.left / 60000)}분 남음` : '🎲 먼저 모드를 정하는 사람이 주인';
+      return `<div class="dcell"><div class="dtop"><b>${dSet(k)}</b><button class="sm ${left > 0 && !capped && !wait ? 'pri' : ''}" data-h="dgo" data-v="${k}">${lab}</button></div>
+        ${mline ? `<div class="dline muted">${mline}</div>` : dPickable(k) ? `<div class="dline muted">${(lv => lv ? `${LV_IC[lv]} ${LEVEL[lv]}` : '난이도: 첫 도전자가 정해요')(dLevel(k, d))}</div>` : ''}
         <div class="dline">${b ? `<span class="dname" data-h="drank" data-v="${k}">👑 ${esc(nm(b[0], b[1].name))} ${runTime(b[1])}</span>` : `<span class="dname muted" data-h="drank" data-v="${k}">아직 1위 없음</span>`}</div>
         ${yb ? `<div class="dline muted">${isAtkKey(k) ? '방해꾼' : '어제'} ${esc(nm(yb[0], yb[1].name))}${yb[1].room ? ` · <span class="dname" data-h="yrp" data-v="${k}">리플레이</span>` : ''}</div>` : ''}</div>`;
     };
     const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells">${setsOf().map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
     const nextOpen = Math.min(...keysOf().filter(k => !dIsOpen(k)).map(dOpensIn));
-    clearTimeout(H.openT); if (isFinite(nextOpen)) H.openT = setTimeout(draw, Math.min(nextOpen + 500, 60000));
+    const prioEnd = Math.min(...keysOf().filter(k => isModeKey(k) && dIsOpen(k) && !dMode(H.day?.[k])).map(k => dPrio(k)?.left ?? Infinity));
+    const nextT = Math.min(nextOpen, isFinite(prioEnd) ? prioEnd % 60000 || 60000 : Infinity);  // priority countdown ticks each minute
+    clearTimeout(H.openT); if (isFinite(nextT)) H.openT = setTimeout(draw, Math.min(nextT + 500, 60000));
     $app.innerHTML = `<div class="top"><h1 style="margin:8px 0">스도쿠 대전</h1>${avBtn()}</div>
       <div class="card"><div class="row" style="margin-bottom:12px"><span class="greet">${greetHTML()}</span></div>
         <div class="row"><button class="pri" data-h="solo" style="flex:1">혼자 하기</button><button data-h="make" style="flex:1">방 만들기</button></div>
@@ -1026,7 +1042,17 @@ function renderHome() {
         if (!(await dPickLevel(df, H.day?.[df]))) return;
         location.href = `?solo&daily=${df}&meas`; return;
       }
-      if (left > 0 && dPickable(df) && !dLevel(df, H.day?.[df])) { if (!(await dPickLevel(df, H.day?.[df]))) return; }
+      if (left > 0 && isModeKey(df)) {  // secret mode of the attack set
+        const md = dMode(H.day?.[df]);
+        if (!md) {
+          const pr = dPrio(df);
+          if (pr && pr.pid !== S.pid) { alert(`어제 ${dSet(df)} 세트 1위 ${nm(pr.pid, pr.name)}님이 오늘 판을 정할 수 있는 시간이에요 👑\n${Math.ceil(pr.left / 60000)}분 뒤에는 누구나 정할 수 있어요.`); return; }
+          await dModeEdit(df); return;  // setting the mode does not start the game
+        }
+        if (!confirm(md.pid === S.pid ? `${dName(df)}에 도전할까요?\n내가 정한 판: ${modeText(md)}\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`
+          : `오늘 ${dName(df)} 세트는 ${nm(md.pid, md.name)}님이 정한 판이에요 🎲\n어떤 판인지는 게임에 들어가야 공개돼요.\n\n도전할까요? 기회는 하루 한 번이에요.`)) return;
+      }
+      else if (left > 0 && dPickable(df) && !dLevel(df, H.day?.[df])) { if (!(await dPickLevel(df, H.day?.[df]))) return; }
       else if (left > 0 && !confirm(`${dName(df)} 오늘의 퍼즐에 도전할까요?${dPickable(df) ? `\n난이도: ${LEVEL[dLevel(df, H.day?.[df])]}` : ''}\n기회는 하루 한 번이에요. 시작하면 나가도 다시 도전할 수 없어요.`)) return;
       location.href = `?solo&daily=${df}${left <= 0 ? '&practice' : ''}`; return;
     }
@@ -1181,6 +1207,50 @@ $ov.addEventListener('click', async e => {
     toast(`${el.dataset.nm}님에게 기회를 돌려줬어요`);
     openDaily(k, (await get(ref(db, `daily/${day}/${k}`))).val());
   } catch (err) { toast('돌려주지 못했어요. 규칙이 게시됐는지 확인해 주세요'); }
+});
+// secret mode editor for the attack set; saves the mode and makes the puzzle, but does not start
+async function dModeEdit(df) {
+  const m = { lv: 'hard', kind: 'classic', lock: false, atk: Object.keys(ATK), shield: true };
+  const ch = (k, v, label) => `<span class="chip ${(k === 'atk' ? m.atk.includes(v) : m[k] === v) ? 'on' : ''}" data-mde="${k}" data-v="${v}">${label}</span>`;
+  const draw = () => {
+    $ov.innerHTML = `<div class="in"><div class="top"><b>${dName(df)} 오늘의 판 정하기</b><button class="sm" data-mde="x">취소</button></div>
+      <p class="muted" style="margin:4px 0 6px">정한 판은 비밀이에요. 다른 사람은 게임에 들어가야 알 수 있어요. 한 번 정하면 바꿀 수 없어요.</p>
+      <label>난이도</label><div class="chips">${DPICK.hardatk.map(k => ch('lv', k, `${LV_IC[k]} ${LEVEL[k]}`)).join('')}</div>
+      <label>종류</label><div class="chips">${ch('kind', 'classic', '일반')}${ch('kind', 'killer', '🧮 킬러')}</div>
+      <label>입력 제한 (틀리면 20초)</label><div class="chips">${ch('lock', false, '끄기')}${ch('lock', true, '켜기')}</div>
+      <label>방해 종류 (1개 이상)</label><div class="chips">${Object.entries(ATK).map(([k, v]) => ch('atk', k, v)).join('')}</div>
+      <label>보호막 (줄을 완성하면 방해 1번 막기)</label><div class="chips">${ch('shield', true, '켜기')}${ch('shield', false, '끄기')}</div>
+      <p class="muted" style="margin:8px 0">오답은 바로 빨간 칸으로 보여요 · 시간 벌칙 있음</p>
+      <button class="pri" data-mde="ok" style="width:100%">이 판으로 정하기</button></div>`;
+    $ov.style.display = 'block';
+  };
+  const ok = await new Promise(res => {
+    S.mdeDone = res; S.mdeSet = (k, v) => {
+      if (k === 'atk') { const i = m.atk.indexOf(v); if (i >= 0) { if (m.atk.length > 1) m.atk.splice(i, 1); } else m.atk.push(v); }
+      else m[k] = v === 'true' ? true : v === 'false' ? false : v;
+      draw();
+    };
+    draw();
+  });
+  S.mdeDone = S.mdeSet = null; $ov.style.display = 'none';
+  if (!ok) return;
+  const day = dayKey(), base = `daily/${day}/${df}`;
+  toast('퍼즐 만드는 중…'); await new Promise(r => setTimeout(r, 30));
+  const k = m.kind === 'killer' ? SD.killer(m.lv) : null, pz = k ? k.puzzle : SD.generate(m.lv).puzzle;
+  const mode = { lv: m.lv, kind: m.kind, lock: m.lock, atk: Object.keys(ATK).filter(t => m.atk.includes(t)), shield: m.shield, mode: true, pid: S.pid, name: S.name };
+  try {
+    const r = await runTransaction(ref(db, `${base}/level`), cur => cur ? undefined : mode);
+    if (!r.committed) { toast('그 사이 다른 사람이 먼저 정했어요'); return; }
+    await set(ref(db, `${base}/puzzle`), pz).catch(() => {});
+    if (k) await set(ref(db, `${base}/kz`), { sol: k.solution, cages: k.cages }).catch(() => {});
+    toast(`🎲 ${dName(df)} 판을 정했어요! 도전은 원할 때 하세요`);
+  } catch (e) { toast('저장 실패: 인터넷 연결을 확인해 주세요'); }
+}
+$ov.addEventListener('click', e => {
+  const el = e.target.closest('[data-mde]'); if (!el || !S.mdeDone) return;
+  e.stopPropagation();
+  const k = el.dataset.mde;
+  if (k === 'x') S.mdeDone(false); else if (k === 'ok') S.mdeDone(true); else S.mdeSet(k, el.dataset.v);
 });
 // first starter of the day picks the level of an attack / hidden set; true = go on
 async function dPickLevel(df, d) {
@@ -1390,8 +1460,21 @@ async function startDaily() {
   $app.innerHTML = '<p class="muted">오늘의 퍼즐 불러오는 중…</p>';
   try {
     let pz = (await get(ref(db, `daily/${day}/${df}/puzzle`))).val();
-    const lv = dLevel(df, { puzzle: pz, level: (await get(ref(db, `daily/${day}/${df}/level`))).val() });
+    const lvo = (await get(ref(db, `daily/${day}/${df}/level`))).val(), md = isModeKey(df, day) ? dMode({ level: lvo }) : null;
+    if (isModeKey(df, day) && !md) { location.href = location.pathname; return; }  // mode not set yet
+    const lv = dLevel(df, { puzzle: pz, level: lvo });
     if (!lv) { location.href = location.pathname; return; }  // nobody picked the level yet
+    let kz = null;
+    if (md?.kind === 'killer') {  // the setter wrote the killer puzzle; if that failed, the first starter makes one
+      kz = (await get(ref(db, `daily/${day}/${df}/kz`))).val();
+      if (!pz || !kz) {
+        const k = SD.killer(lv), r = await runTransaction(ref(db, `daily/${day}/${df}/kz`), cur => cur ? undefined : { sol: k.solution, cages: k.cages, puzzle: k.puzzle });
+        kz = r.snapshot.val();
+        if (r.committed) await set(ref(db, `daily/${day}/${df}/puzzle`), k.puzzle).catch(() => {});
+        pz = kz.puzzle || pz || (await get(ref(db, `daily/${day}/${df}/puzzle`))).val();
+        if (!pz) throw new Error('no puzzle');
+      }
+    }
     if (!pz) {
       const gen = SD.generate(lv).puzzle;
       const r = await runTransaction(ref(db, `daily/${day}/${df}/puzzle`), cur => cur ? undefined : gen);
@@ -1412,11 +1495,15 @@ async function startDaily() {
       sched = (await get(ref(db, `daily/${day}/${df}/sched`))).val();
       if (!sched) { const mk = await buildSched(day, df); const r = await runTransaction(ref(db, `daily/${day}/${df}/sched`), cur => cur ? undefined : mk); sched = r.snapshot.val() || mk; }
     }
-    Object.assign(S.daily, { day, puzzle: pz, ghost, sched, atkIdx: 0, shield: false });
+    if (sched && md?.atk?.length) {  // only the attack kinds the setter allowed
+      const al = Object.values(md.atk);
+      sched = Object.assign({}, sched, { types: Object.values(sched.types || {}).map((t, i) => al.includes(t) ? t : al[i % al.length]) });
+    }
+    Object.assign(S.daily, { day, puzzle: pz, ghost, sched, atkIdx: 0, shield: false, noShield: md?.shield === false });
     subscribeRoom();
-    S.setup = { difficulty: lv, reveal: isHidKey(df) ? 'hidden' : 'instant', timePenalty: true, inputLock: false, team: 0 };
+    S.setup = { difficulty: lv, reveal: isHidKey(df) ? 'hidden' : 'instant', timePenalty: true, inputLock: !!md?.lock, team: 0, ...(kz ? { kind: 'killer' } : {}) };
     await runTransaction(ref(db, `rooms/${S.room}/claim`), () => ({ pid: S.pid, name: S.name, at: now() - 2000 }));
-    startGame({ puzzle: pz, ghost });
+    startGame({ puzzle: pz, ghost, killer: kz ? { puzzle: pz, solution: kz.sol, cages: kz.cages } : null });
   } catch (e) { $app.innerHTML = `<p class="err">오늘의 퍼즐을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</p><p><a href="${location.pathname}">메인으로</a></p>`; }
 }
 // attack timetable for the day: the moments yesterday's winner finished a row, column or box
@@ -1962,7 +2049,7 @@ async function place(i, n) {
     const r = SD.ROW(i), c = SD.COL(i), bx = SD.BOX(i);
     const full = f => { for (let k = 0; k < 81; k++) if (f(k) && bs[k] !== S.solStr[k]) return false; return true; };
     const n = [full(k => SD.ROW(k) === r), full(k => SD.COL(k) === c), full(k => SD.BOX(k) === bx)].filter(Boolean).length;
-    if (n && g.daily?.atk) { if (S.daily && !S.daily.shield) { S.daily.shield = true; toast('🛡️ 보호막 충전! 다음 방해 1번을 막아요'); } }
+    if (n && g.daily?.atk) { if (S.daily && !S.daily.shield && !S.daily.noShield) { S.daily.shield = true; toast('🛡️ 보호막 충전! 다음 방해 1번을 막아요'); } }
     else if (n) { const types = Object.keys(ATK); S.token = types[(Math.random() * types.length) | 0]; toast(`방해권 획득: ${ATK[S.token]}`); }
   }
   push(ref(db, `moves/${S.room}/${gid}/${S.pid}`), { t: r1((now() - g.startAt) / 1000), c: i, v });
@@ -2008,7 +2095,7 @@ async function startGame(opts = {}) {
   if (st.reveal === 'hidden') { st.inputLock = false; st.attack = false; }
   st.ghost = false;
   if (S.solo) { st.attack = false; st.rankAlert = false; }
-  if (!S.solo || S.daily || st.kind !== 'killer') delete st.kind;  // killer sudoku: solo only for now
+  if (!S.solo || (S.daily && !opts.killer) || st.kind !== 'killer') delete st.kind;  // killer sudoku: solo only for now
   const btn = document.getElementById('startBtn'); if (btn) { btn.disabled = true; btn.textContent = '퍼즐 만드는 중…'; }
   await new Promise(r => setTimeout(r, 30));
   try {
@@ -2032,7 +2119,7 @@ async function startGame(opts = {}) {
       }
       gdata = { puzzle: gen.puzzle, sol: gen.solution, teams, puz, shared: shared.sort((a, b) => a - b) };
       if (ids.length === st.team) gdata.shareAll = true;
-    } else if (st.kind === 'killer') { st.team = 0; const k = SD.killer(st.difficulty); gdata = { puzzle: k.puzzle, sol: k.solution, cages: k.cages }; }
+    } else if (st.kind === 'killer') { st.team = 0; const k = opts.killer || SD.killer(st.difficulty); gdata = { puzzle: k.puzzle, sol: k.solution, cages: k.cages }; }
     else { st.team = 0; gdata = { puzzle: opts.puzzle || SD.generate(st.difficulty).puzzle }; }
     const gid = push(ref(db, `games/${S.room}`)).key;
     const startAt = Math.round(now()) + 4000;
