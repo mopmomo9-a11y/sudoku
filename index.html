@@ -1041,8 +1041,7 @@ function renderHome() {
     if (a === 'drank') { openDaily(el.dataset.v, H.day?.[el.dataset.v]); return; }
     if (a === 'dcell') {
       const k = el.dataset.v;
-      if (!dIsOpen(k)) { toast(`${dSet(k)} 세트는 ${String(dOpenHour(k)).padStart(2, '0')}:00에 열려요`); return; }
-      openDaily(k, H.day?.[k], dHomeBox(H, k)); return;
+      openDaily(k, H.day?.[k], dHomeBox(H, k)); return;  // a set not open yet still shows yesterday's 1st and replay
     }
     if (a === 'yrp') {  // only yesterday's winner can be replayed, so today's answer stays secret
       const yb = bestRun(H.yday?.[el.dataset.v]?.runs); if (!yb?.[1].room) return;
@@ -1348,12 +1347,14 @@ function dHomeBox(H, k) {
     dCloseHour(k) != null ? (dClosed(k) ? `🏁 ${dCloseHour(k)}:00에 마감됐어요 · 1위 확정` : (m => `⏰ ${dCloseHour(k)}:00 마감 · ${m >= 60 ? `${Math.floor(m / 60)}시간 ` : ''}${m % 60}분 남음`)(Math.ceil((dCloseHour(k) * 3600000 - kstMs()) / 60000))) : null,
     left > 0 && !capped && !wait ? '기회는 하루 한 번 · 시작하면 나가도 다시 도전할 수 없어요' : null
   ].filter(Boolean).map(t => `<div class="muted" style="font-size:13px;margin:2px 0">${t}</div>`).join('');
-  const [label, cls] = left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${isFour() ? `${DLABEL[dBase(k)]}에서 ${LEVEL_HOLD_CAP}` : DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
+  const shut = !dIsOpen(k), oh = String(dOpenHour(k)).padStart(2, '0');
+  const [label, cls] = shut ? [`🔒 ${oh}:00에 열려요`, ''] : left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${isFour() ? `${DLABEL[dBase(k)]}에서 ${LEVEL_HOLD_CAP}` : DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
     : isModeKey(k) && !md ? (wait ? [`⏳ ${Math.ceil(pr.left / 60000)}분 뒤 누구나 정할 수 있어요`, ''] : ['🎲 오늘의 판 정하기', 'pri'])
     : dPickable(k) && !isModeKey(k) && !lv ? ['난이도 정하고 도전하기', 'pri'] : ['도전하기', 'pri'];
   const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isModeKey(k) ? (isFour() ? '어제 1위' : '👑 어제 1위 (오늘 판 우선권)') : isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
     <div class="row" style="font-size:14px"><span>${avHTML(yb[1].av, null, 22)} ${esc(nm(yb[0], yb[1].name))} · ${runTime(yb[1])}</span>${yb[1].room ? `<button class="sm" data-dpo="yrp" data-v="${k}">리플레이</button>` : ''}</div>` : '';
-  return { info, yest, btn: `<button class="${cls}" data-dpo="dgo" data-v="${k}" style="width:100%;margin-top:12px">${label}</button>` };
+  return { info: shut ? `<div class="muted" style="font-size:13px;margin:2px 0">🔒 오늘 ${dSet(k)} 세트는 ${oh}:00에 열려요</div>` : info, yest,
+    btn: `<button class="${cls}" ${shut ? 'disabled' : `data-dpo="dgo" data-v="${k}"`} style="width:100%;margin-top:12px">${label}</button>` };
 }
 $ov.addEventListener('click', e => {
   const el = e.target.closest('[data-dpo]'); if (!el || !H_ref.act) return;
