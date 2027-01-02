@@ -76,7 +76,7 @@ tr.click{cursor:pointer}
 #ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:10;overflow:auto}
 #ov .in{max-width:480px;margin:20px auto;background:var(--bg);border-radius:12px;padding:12px}
 .track{position:relative;height:8px;margin:4px 0 2px}
-.track i{position:absolute;top:0;width:2px;height:8px;background:var(--dg)}.track i.su{background:#f08c00;height:5px;top:3px}.cell.sus{position:relative}.cell.sus::after{content:'';position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:#f08c00}
+.track i{position:absolute;top:0;width:2px;height:8px;background:var(--dg)}.track i.su{background:#f08c00;height:5px;top:3px}.track i.sf{background:#e03131;height:5px;top:3px}.cell.sus,.cell.susf{position:relative}.cell.sus::after,.cell.susf::after{content:'';position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:#f08c00}.cell.susf::after{background:#e03131}
 input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .playarea{position:relative}
 .cd{position:absolute;inset:-4px;background:var(--bg);display:none;align-items:center;justify-content:center;flex-direction:column;z-index:3;border-radius:8px}
@@ -1352,7 +1352,7 @@ function dHomeBox(H, k) {
     : isModeKey(k) && !md ? (wait ? [`⏳ ${Math.ceil(pr.left / 60000)}분 뒤 누구나 정할 수 있어요`, ''] : ['🎲 오늘의 판 정하기', 'pri'])
     : dPickable(k) && !isModeKey(k) && !lv ? ['난이도 정하고 도전하기', 'pri'] : ['도전하기', 'pri'];
   const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isModeKey(k) ? (isFour() ? '어제 1위' : '👑 어제 1위 (오늘 판 우선권)') : isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
-    <div class="row" style="font-size:14px"><span>${avHTML(yb[1].av, null, 22)} ${esc(nm(yb[0], yb[1].name))} · ${runTime(yb[1])}</span>${yb[1].room ? `<button class="sm" data-dpo="yrp" data-v="${k}">리플레이</button>` : ''}</div>` : '';
+    <div class="row" style="font-size:14px"><span>${avHTML(yb[1].av, null, 22)} ${esc(nm(yb[0], yb[1].name))}<span id="susMarkY"></span> · ${runTime(yb[1])}</span>${yb[1].room ? `<button class="sm" data-dpo="yrp" data-v="${k}">리플레이</button>` : ''}</div>` : '';
   return { info: shut ? `<div class="muted" style="font-size:13px;margin:2px 0">🔒 오늘 ${dSet(k)} 세트는 ${oh}:00에 열려요</div>` : info, yest,
     btn: `<button class="${cls}" ${shut ? 'disabled' : `data-dpo="dgo" data-v="${k}"`} style="width:100%;margin-top:12px">${label}</button>` };
 }
@@ -1377,8 +1377,10 @@ async function openDaily(df, d, box = null) {
     ${box ? box.yest + box.btn : ''}</div>`;
   if (runs[0]?.[1]?.room && runs[0][1].gid) suspOfRun(runs[0][1], runs[0][0]).then(x => {  // only today's 1st is checked
     const el = document.getElementById('susMark');
-    if (el && x?.flag) { el.textContent = ' 🤖'; el.title = `논리로 알 수 없던 칸을 바로 맞힌 입력이 많아요 (${x.s}/${x.n}칸)`; el.style.cursor = 'help'; el.onclick = ev => { ev.stopPropagation(); toast(el.title); }; }
+    if (el && x?.flag) susIcon(el, x);
   });
+  const yb = box && bestRun(H_ref.h?.yday?.[df]?.runs);  // yesterday's 1st too
+  if (yb?.[1]?.room && yb[1].gid) suspOfRun(yb[1], yb[0]).then(x => { const el = document.getElementById('susMarkY'); if (el && x?.flag) susIcon(el, x); });
   $ov.style.display = 'block';
 }
 
@@ -2261,7 +2263,7 @@ function boardHTML(bs, puzzle, o = {}) {
       if (o.sf && o.sf.has(i)) cl.push('sf'); else if (o.gv && o.gv.has(i)) cl.push('gv');
       if (o.flash && o.flash.has(i)) cl.push('flash');
       if (i === sel) cl.push('sel');
-      if (o.sus?.has(i)) cl.push('sus');
+      if (o.sus?.has(i)) cl.push(o.sus.get(i));
       let kc = '';
       if (cg) {  // killer cage: dashed outline inside the cells, sum in the cage's first cell
         cl.push('k'); if (sel != null && cg[sel] === cg[i]) cl.push('kin');  // selected cell's cage stands out
@@ -2972,16 +2974,24 @@ const HU = (() => {
   };
 })();
 // which correct entries had no visible reason; null when the game can't be judged this way (killer)
+const SUS_FAST = 5, SUS_FLAG = 3;  // seconds since the previous entry; how many quick unexplained hits earn 🤖
 function suspOf(g, pz, sol, moves) {
   if (!pz || !sol || g?.cages || g?.settings?.kind === 'killer') return null;
-  const b = pz.split(''), idx = new Set(); let n = 0;
+  const b = pz.split(''), idx = new Set(), fast = new Set(); let n = 0, prev = 0;
   moves.forEach((m, k) => {
-    if (m.v && String(m.v) === sol[m.c] && b[m.c] === '.') { n++; if (!HU(b, m.c)) idx.add(k); }
-    b[m.c] = m.v ? String(m.v) : '.';
+    if (m.v && String(m.v) === sol[m.c] && b[m.c] === '.') {
+      n++;
+      if (!HU(b, m.c)) { idx.add(k); if (m.t - prev < SUS_FAST) fast.add(k); }  // no visible reason, and no time spent thinking either
+    }
+    b[m.c] = m.v ? String(m.v) : '.'; prev = m.t;
   });
-  return { n, s: idx.size, idx, flag: idx.size >= 5 && idx.size >= n * 0.1 };  // people rarely hit more than 1-2 such cells
+  return { n, s: idx.size, f: fast.size, idx, fast, flag: fast.size >= SUS_FLAG };
 }
 const SUSC = {};  // gid/pid -> analysis
+function susIcon(el, x) {
+  el.textContent = ' 🤖'; el.title = `논리로 알 수 없던 칸을 ${SUS_FAST}초 안에 맞힌 입력이 ${x.f}칸이에요`; el.style.cursor = 'help';
+  el.onclick = ev => { ev.stopPropagation(); toast(el.title); };
+}
 async function suspOfRun(r, pid) {
   const key = `${r.gid}/${pid}`; if (key in SUSC) return SUSC[key];
   try {
@@ -3012,16 +3022,16 @@ function drawReplay(full) {
   const rp = S.rp; if (!rp) return;
   if (full) {
     const ticks = rp.moves.filter(m => m.v && String(m.v) !== rp.sol[m.c]).map(m => `<i style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>`).join('')
-      + rp.moves.filter((m, k) => rp.sus?.idx.has(k)).map(m => `<i class="su" style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>`).join('');
+      + rp.moves.map((m, k) => rp.sus?.idx.has(k) ? `<i class="${rp.sus.fast.has(k) ? 'sf' : 'su'}" style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>` : '').join('');
     $ov.innerHTML = `<div class="in"><div class="top"><b>${esc(rp.name)} 리플레이</b><button class="sm" data-rp="close">닫기</button></div>
       <div id="rpBoard"></div>
       <div class="track">${ticks}</div>
       <input type="range" id="rpRange" min="0" max="${rp.max}" step="0.1" value="${rp.t}">
       <div class="row"><button data-rp="play" id="rpPlay">재생</button><span id="rpTime" class="timer"></span><button data-rp="speed" id="rpSpeed">${rp.speed}x</button></div>
-      <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.${rp.sus?.s ? `<br><span style="color:#f08c00">●</span> 주황 눈금·점은 그 순간 논리로 알 수 없던 칸을 맞힌 입력이에요 (${rp.sus.s}/${rp.sus.n}칸)${rp.sus.flag ? ' · 🤖 의심' : ''}` : ''}</p></div>`;
+      <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.${rp.sus?.s ? `<br>논리로 알 수 없던 칸을 맞힌 입력: <span style="color:#e03131">●</span> ${SUS_FAST}초 안에 ${rp.sus.f}칸 · <span style="color:#f08c00">●</span> 고민 후 ${rp.sus.s - rp.sus.f}칸${rp.sus.flag ? ' · 🤖 의심' : ''}` : ''}</p></div>`;
     document.getElementById('rpRange').oninput = e => { rp.t = +e.target.value; drawReplay(false); };
   }
-  const susCells = new Set(); rp.moves.forEach((m, k) => { if (m.t <= rp.t) { if (rp.sus?.idx.has(k)) susCells.add(m.c); else if (m.c != null) susCells.delete(m.c); } });
+  const susCells = new Map(); rp.moves.forEach((m, k) => { if (m.t <= rp.t) { if (rp.sus?.idx.has(k)) susCells.set(m.c, rp.sus.fast.has(k) ? 'susf' : 'sus'); else susCells.delete(m.c); } });
   document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.pz || rp.g.puzzle, { sol: rp.sol, cages: rp.g.cages, sus: susCells });
   document.getElementById('rpTime').textContent = fmt(rp.t) + ' / ' + fmt(rp.max);
   document.getElementById('rpRange').value = rp.t;
