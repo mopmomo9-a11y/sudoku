@@ -92,11 +92,11 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .rooms .rm:last-child{border-bottom:none}
 .emo.rank b{font-size:20px;line-height:1.5}
 .ghost{font-size:13px;color:var(--tx2);margin:-4px 0 8px}
-.drow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--bd)}
-.drow .dlv{width:42px;flex-shrink:0;font-size:13px}
+.drow{display:flex;align-items:center;gap:5px;padding:6px 0;border-top:1px solid var(--bd)}
+.drow .dlv{width:18px;flex-shrink:0;font-size:13px;writing-mode:vertical-rl;text-orientation:upright;letter-spacing:-1px;line-height:18px;text-align:center}
 .dcells{flex:1;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 .dtag{font-size:11px;color:var(--tx2);margin-left:5px}.dttl{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dcell{min-width:0;background:var(--peer);border-radius:8px;padding:6px 8px;cursor:pointer}.dcell:active{filter:brightness(.95)}.dcell.dshut{opacity:.6}
-.dcell .dtop{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}.dcell .dtop button{padding:2px 9px}
+.dcell .dtop{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}.dcell .dtop button{padding:2px 9px;white-space:nowrap;flex-shrink:0}
 .dline{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--peer);border-radius:9px;padding:3px;gap:3px}
 .seg span{text-align:center;padding:6px 0;border-radius:7px;font-size:13px;color:var(--tx2);cursor:pointer}
@@ -654,12 +654,23 @@ const DAILY = ['normal', 'hard', 'expert', 'hardatk', 'hidden'], DAILY_TRIES = 1
 // A opens at 00:00, B at 08:00, C at 16:00 (KST); once open, a set stays open until midnight.
 // from 2027-01-02: only A (00:00) and B (12:00), and nobody may hold more than DAILY_HOLD_CAP firsts at once
 const NEW_SETS_FROM = 'd20270102', DAILY_HOLD_CAP = 8;
+// from 2027-01-03: A and B open at 00:00, C at 12:00; no hold limit; anyone may design 맞춤 sets.
+// a C medal counts as two medals; someone holding 1st in both A and B gives up the slower one to try C
+const V3_FROM = 'd20270102';
+const isV3 = (day = dayKey()) => day >= V3_FROM;
+const isFour = isV3;  // (kept name used by the helpers below)
+const LEVEL_HOLD_CAP = 2;
+const medalW = (day, k) => isV3(day) && /_c$/.test(k) ? 2 : 1;  // how many medals a set's 1st / 2nd is worth
 const isNewRule = (day = dayKey()) => day >= NEW_SETS_FROM;
-const setsOf = (day = dayKey()) => isNewRule(day) ? [['', 'A', 0], ['_b', 'B', 12]] : [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
+const setsOf = (day = dayKey()) => isV3(day) ? [['', 'A', 0], ['_b', 'B', 0], ['_c', 'C', 12]] : isNewRule(day) ? [['', 'A', 0], ['_b', 'B', 12]] : [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
 const keysOf = (day = dayKey()) => DAILY.flatMap(df => setsOf(day).map(([sf]) => df + sf));
-const ALL_KEYS = DAILY.flatMap(df => ['', '_b', '_c'].map(sf => df + sf));  // every key a past day may hold
+const ALL_KEYS = DAILY.flatMap(df => ['', '_b', '_c', '_d'].map(sf => df + sf));  // every key a past day may hold
 const heldFirsts = day => keysOf().filter(k => bestRun(day?.[k]?.runs)?.[0] === S.pid).length;
-const dBase = k => String(k).replace(/_[bc]$/, ''), dSet = k => /_c$/.test(k) ? 'C' : /_b$/.test(k) ? 'B' : 'A';
+const heldInLevel = (day, k) => keysOf().filter(x => dBase(x) === dBase(k) && bestRun(day?.[x]?.runs)?.[0] === S.pid).length;
+// blocked from starting set k because of the hold limit (the try stays)
+const dCapped = (day, k) => isV3() ? false : isNewRule() && heldFirsts(day) >= DAILY_HOLD_CAP;
+const capLabel = () => `👑 ${isFour() ? LEVEL_HOLD_CAP : DAILY_HOLD_CAP}개`;
+const dBase = k => String(k).replace(/_[bcd]$/, ''), dSet = k => /_d$/.test(k) ? 'D' : /_c$/.test(k) ? 'C' : /_b$/.test(k) ? 'B' : 'A';
 const dOpenHour = k => setsOf().find(x => x[1] === dSet(k))?.[2] ?? 24;
 const kstMs = () => (realNow() + 9 * 3600000) % 86400000;  // ms since midnight, Korea time
 const dIsOpen = k => kstMs() >= dOpenHour(k) * 3600000;
@@ -677,7 +688,7 @@ const dLevel = (k, d) => !dPickable(k) ? dBase(k) : d?.level?.lv && DPICK[dBase(
 const DMODE_PRIO = 30 * 60000;
 const isModeKey = (k, day = dayKey()) => isAtkKey(k) && isNewRule(day);
 const dMode = d => d?.level?.mode ? d.level : null;
-const dPrio = k => { const yb = bestRun(H_ref.h?.yday?.[k]?.runs); if (!yb) return null;
+const dPrio = k => { if (isFour()) return null; const yb = bestRun(H_ref.h?.yday?.[k]?.runs); if (!yb) return null;
   const left = dOpenHour(k) * 3600000 + DMODE_PRIO - kstMs(); return left > 0 ? { pid: yb[0], name: yb[1].name, left } : null; };
 const modeText = m => [LEVEL[m.lv], m.kind === 'killer' ? '🧮 킬러' : '일반', m.lock ? '입력 제한' : null,
   ...(m.attack === false ? ['방해 없음'] : ['😈 ' + Object.values(m.atk || {}).map(t => ATK[t].split(' ')[0]).join(''), m.shield === false ? '보호막 없음' : '보호막'])].filter(Boolean).join(' · ');
@@ -983,11 +994,11 @@ function renderHome() {
       const d = H.day?.[k], b = bestRun(d?.runs);
       // sets whose difficulty is picked each day show it next to the letter (a secret attack mode only to its setter)
       const md = isModeKey(k) ? dMode(d) : null, lv = !dPickable(k) ? null : isModeKey(k) ? (md?.pid === S.pid ? md.lv : null) : dLevel(k, d);
-      const tag = !dPickable(k) ? '' : lv ? `${LV_IC[lv]} ${LEVEL[lv]}` : md ? '🎲 비밀' : '';
-      const left = DAILY_TRIES - (d?.tries?.[S.pid] || 0), capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
+      const tag = !dPickable(k) ? '' : lv ? LV_IC[lv] : md ? '🎲' : '';  // icon only: three sets share a narrow row (name is in the popup)
+      const left = DAILY_TRIES - (d?.tries?.[S.pid] || 0), capped = left > 0 && dCapped(H.day, k);
       const pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
-      const btn = left <= 0 ? ['연습', ''] : capped ? ['👑', ''] : isModeKey(k) && !md ? (wait ? ['⏳', ''] : ['정하기', 'pri']) : ['도전', 'pri'];
-      return `<div class="dcell" data-h="dcell" data-v="${k}"><div class="dtop"><span class="dttl"><b>${dSet(k)}</b>${tag ? `<span class="dtag">${tag}</span>` : ''}</span><button class="sm ${btn[1]}" data-h="dgo" data-v="${k}">${btn[0]}</button></div><div class="dline ${b ? (b[0] === S.pid ? 'me' : '') : 'muted'}">${b ? `👑 ${esc(nm(b[0], b[1].name))} ${runTime(b[1])}` : '아직 1위 없음'}</div></div>`;
+      const btn = left <= 0 ? ['연습', ''] : capped ? [capLabel(), ''] : isModeKey(k) && !md ? (wait ? ['⏳', ''] : ['정하기', 'pri']) : ['도전', 'pri'];
+      return `<div class="dcell" data-h="dcell" data-v="${k}"><div class="dtop"><span class="dttl"><b>${dSet(k)}</b>${tag ? `<span class="dtag">${tag}</span>` : ''}</span><button class="sm ${btn[1]}" data-h="dgo" data-v="${k}">${btn[0]}</button></div><div class="dline ${b ? (b[0] === S.pid ? 'me' : '') : 'muted'}">${b ? `👑 ${esc(nm(b[0], b[1].name))}` : '1위 없음'}</div>${b ? `<div class="dline muted" style="font-size:11px">${runTime(b[1])}</div>` : ''}</div>`;
     };
     const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells" style="grid-template-columns:repeat(${setsOf().length},minmax(0,1fr))">${setsOf().map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
     const nextOpen = Math.min(...keysOf().filter(k => !dIsOpen(k)).map(dOpensIn));
@@ -1000,7 +1011,7 @@ function renderHome() {
         ${(gi => gi ? ''
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
       </div>
-      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
+      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${isV3() ? 'A·B 0시 · C 12시 · C 메달은 2개' : isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
       ${rankCard(H, statsHTML)}`;
   };
@@ -1030,10 +1041,16 @@ function renderHome() {
     if (a === 'dgo') {
       if (!dIsOpen(el.dataset.v)) { toast(`${dSet(el.dataset.v)} 세트는 ${String(dOpenHour(el.dataset.v)).padStart(2, '0')}:00에 열려요`); return; }
       const df = el.dataset.v, left = DAILY_TRIES - (H.day?.[df]?.tries?.[S.pid] || 0);
-      if (left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP) {  // try is kept for later
-        alert(`지금 1위를 ${heldFirsts(H.day)}개 유지 중이에요 👑\n다른 사람에게도 기회를 주세요!\n\n누가 1위를 빼앗으면 남은 세트에 다시 도전할 수 있어요. 도전 기회는 그대로 남아 있어요.`); return;
+      if (left > 0 && dCapped(H.day, df)) {  // try is kept for later
+        alert(`${isFour() ? `${DLABEL[dBase(df)]}에서 ` : ''}지금 1위를 ${isFour() ? heldInLevel(H.day, df) : heldFirsts(H.day)}개 유지 중이에요 👑\n다른 사람에게도 기회를 주세요!\n\n누가 1위를 빼앗으면 남은 세트에 다시 도전할 수 있어요. 도전 기회는 그대로 남아 있어요.`); return;
       }
-      const pre = el.dataset.ok === '1';  // came from the set popup, which already showed what starts
+      let pre = el.dataset.ok === '1';  // came from the set popup, which already showed what starts
+      const ff = left > 0 ? dForfeitNeed(H.day, df) : null;
+      if (ff) {
+        if (!confirm(`${DLABEL[dBase(df)]} A·B 모두 1위예요 👑\nC에 도전하려면 기록이 늦은 ${dSet(ff.key)} 세트(${runTime(ff.run)})의 1위를 포기해야 해요.\n포기한 세트는 기록 없이 "포기"로 표시되고, 되돌릴 수 없어요.\n\n${dSet(ff.key)} 세트를 포기하고 C에 도전할까요?`)) return;
+        try { await dForfeit(ff.key); } catch (e) { toast('포기 처리 실패: 인터넷 연결을 확인해 주세요'); return; }
+        pre = true;  // that was the confirmation
+      }
       if (left <= 0 && !pre && !confirm('오늘 도전 횟수를 다 썼어요.\n같은 퍼즐로 연습할까요? (기록 없음)')) return;
       // already 1st in two other sets of this level? then this one can only be a measuring run (not ranked)
       const held = setsOf().map(([sf]) => dBase(df) + sf).filter(k => k !== df && bestRun(H.day?.[k]?.runs)?.[0] === S.pid).length;
@@ -1118,13 +1135,13 @@ function rankLoad(H, draw) {
   get(ref(db, path)).then(x => { H.cache[path] = { at: Date.now(), v: x.val() || {} }; draw(); }).catch(() => {});
 }
 // medal tally for one day from its sets' runs, shaped like medals/{week}
-function dayMedals(day) {
+function dayMedals(day, dk) {
   const out = {};
   for (const k of ALL_KEYS) {
     const runs = Object.entries(day?.[k]?.runs || {}).sort((a, b) => a[1].totalSec - b[1].totalSec || a[1].at - b[1].at);
     runs.slice(0, 2).forEach(([pid, r], i) => {
       const o = out[pid] = out[pid] || { name: r.name, av: r.av }, lv = dBase(k);
-      o[lv] = o[lv] || { g: 0, s: 0 }; o[lv][i ? 's' : 'g']++;
+      o[lv] = o[lv] || { g: 0, s: 0 }; o[lv][i ? 's' : 'g'] += medalW(dk, k);
     });
   }
   return out;
@@ -1146,7 +1163,7 @@ function rankCard(H, liveBattleHTML) {
     }
   } else if (!data) body = '<p class="muted">불러오는 중…</p>';
   else {
-    if (dd) data = dayMedals(data);  // one day: count each set's current 1st and 2nd per person
+    if (dd) data = dayMedals(data, dayKey(H.rk.dd));  // one day: count each set's current 1st and 2nd per person
     const lv = H.rk.lv, m = r => lv === 'all' ? DAILY.reduce((a, df) => ({ g: a.g + (r[df]?.g || 0), s: a.s + (r[df]?.s || 0) }), { g: 0, s: 0 }) : { g: r[lv]?.g || 0, s: r[lv]?.s || 0 };
     const st = Object.entries(data).map(([pid, r]) => [pid, r, m(r)]).filter(x => x[2].g + x[2].s > 0).sort((a, b) => b[2].g - a[2].g || b[2].s - a[2].s).slice(0, 30);
     body = st.length ? st.map(([pid, r, c], i) => row(i, pid, r, `<span class="md">${[c.g ? `🥇 ${c.g}` : '', c.s ? `🥈 ${c.s}` : ''].filter(Boolean).join(' · ')}</span>`)).join('')
@@ -1183,7 +1200,8 @@ async function settleDaily() {
         for (const [pid, run, kind] of [[runs[0][0], runs[0][1], 'g'], ...(runs[1] ? [[runs[1][0], runs[1][1], 's']] : [])]) {
           const inc = cur => {
             cur = cur || {}; cur.name = run.name || cur.name; if (run.av) cur.av = run.av;
-            const lv = dBase(k); cur[lv] = cur[lv] || { g: 0, s: 0 }; cur[lv][kind] = (cur[lv][kind] || 0) + 1;
+            const lv = dBase(k); cur[lv] = cur[lv] || { g: 0, s: 0 };
+            cur[lv][kind] = (cur[lv][kind] || 0) + medalW(day, k);
             return cur;
           };
           await runTransaction(ref(db, `medals/${dayWeekKey(day)}/${pid}`), inc).catch(() => {});
@@ -1209,6 +1227,17 @@ $ov.addEventListener('click', async e => {
     openDaily(k, (await get(ref(db, `daily/${day}/${k}`))).val());
   } catch (err) { toast('돌려주지 못했어요. 규칙이 게시됐는지 확인해 주세요'); }
 });
+// C of a level: someone who is 1st in both A and B must give up the slower of the two first
+function dForfeitNeed(day, k) {
+  if (!isV3() || !/_c$/.test(k)) return null;
+  const base = dBase(k), a = bestRun(day?.[base]?.runs), b = bestRun(day?.[base + '_b']?.runs);
+  if (a?.[0] !== S.pid || b?.[0] !== S.pid) return null;
+  return a[1].totalSec > b[1].totalSec || (a[1].totalSec === b[1].totalSec && a[1].at > b[1].at) ? { key: base, run: a[1] } : { key: base + '_b', run: b[1] };
+}
+async function dForfeit(k) {
+  const day = dayKey(), base = `daily/${day}/${k}`;
+  await update(ref(db), { [`${base}/runs/${S.pid}`]: null, [`${base}/quit/${S.pid}`]: { name: S.name, at: serverTimestamp(), forfeit: true } });
+}
 // secret mode editor for the attack set; saves the mode and makes the puzzle, but does not start
 async function dModeEdit(df) {
   const m = { lv: 'hard', kind: 'classic', lock: false, attack: false, atk: Object.keys(ATK), shield: true };
@@ -1280,19 +1309,21 @@ $ov.addEventListener('click', e => {
 // status, yesterday's 1st and the one action button for a set, shown in its popup from home
 function dHomeBox(H, k) {
   const d = H.day?.[k] || {}, yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
-  const capped = left > 0 && isNewRule() && heldFirsts(H.day) >= DAILY_HOLD_CAP;
+  const capped = left > 0 && dCapped(H.day, k);
   const md = isModeKey(k) ? dMode(d) : null, pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
   const lv = !isModeKey(k) ? dLevel(k, d) : null;
   const info = [
     isModeKey(k) ? (md ? (md.pid === S.pid ? `🎲 내가 정한 판 · ${modeText(md)}` : `🎲 ${esc(nm(md.pid, md.name))}님이 정한 판 · 게임에 들어가야 공개돼요`)
       : pr ? `👑 어제 1위 ${pr.pid === S.pid ? '(나)' : esc(nm(pr.pid, pr.name)) + '님'}이 판을 정할 수 있는 시간 · ${Math.ceil(pr.left / 60000)}분 남음` : '🎲 아직 판이 안 정해졌어요 · 먼저 정하는 사람이 주인')
       : lv ? `${LV_IC[lv]} ${LEVEL[lv]}${isHidKey(k) ? ' · 🙈 틀려도 알려 주지 않아요' : ''}` : '난이도: 첫 도전자가 정해요',
+    left > 0 && dForfeitNeed(H.day, k) ? `⚠️ A·B 모두 1위라, 도전하려면 기록이 늦은 ${dSet(dForfeitNeed(H.day, k).key)} 세트의 1위를 포기해야 해요 (기록 없이 "포기"로 표시)` : null,
+    isV3() && /_c$/.test(k) ? '🥇·🥈 메달이 2개씩이에요' : null,
     left > 0 && !capped && !wait ? '기회는 하루 한 번 · 시작하면 나가도 다시 도전할 수 없어요' : null
   ].filter(Boolean).map(t => `<div class="muted" style="font-size:13px;margin:2px 0">${t}</div>`).join('');
-  const [label, cls] = left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
+  const [label, cls] = left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${isFour() ? `${DLABEL[dBase(k)]}에서 ${LEVEL_HOLD_CAP}` : DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
     : isModeKey(k) && !md ? (wait ? [`⏳ ${Math.ceil(pr.left / 60000)}분 뒤 누구나 정할 수 있어요`, ''] : ['🎲 오늘의 판 정하기', 'pri'])
     : dPickable(k) && !isModeKey(k) && !lv ? ['난이도 정하고 도전하기', 'pri'] : ['도전하기', 'pri'];
-  const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isModeKey(k) ? '👑 어제 1위 (오늘 판 우선권)' : isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
+  const yest = yb ? `<div class="muted" style="margin:12px 0 4px">${isModeKey(k) ? (isFour() ? '어제 1위' : '👑 어제 1위 (오늘 판 우선권)') : isAtkKey(k) ? '😈 오늘의 방해꾼 (어제 1위)' : '어제 1위'}</div>
     <div class="row" style="font-size:14px"><span>${avHTML(yb[1].av, null, 22)} ${esc(nm(yb[0], yb[1].name))} · ${runTime(yb[1])}</span>${yb[1].room ? `<button class="sm" data-dpo="yrp" data-v="${k}">리플레이</button>` : ''}</div>` : '';
   return { info, yest, btn: `<button class="${cls}" data-dpo="dgo" data-v="${k}" style="width:100%;margin-top:12px">${label}</button>` };
 }
