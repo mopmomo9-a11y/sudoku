@@ -2947,9 +2947,11 @@ const HU = (() => {
   const peers = [...Array(81).keys()].map(i => [...new Set(units.filter(u => u.includes(i)).flat())].filter(j => j !== i));
   const bits = m => { let n = 0; while (m) { n += m & 1; m >>= 1; } return n; };
   // known right now = a naked or hidden single for that cell, after the usual eliminations (no other cell is filled first)
-  return function knows(board, target) {
+  // elim: cell -> digits the player already saw turn red there (a miss also tells them where the digit is not)
+  return function knows(board, target, elim = {}) {
     const v = board.map(x => +x || 0), cand = Array(81).fill(0x3FE);
     for (let i = 0; i < 81; i++) if (v[i]) { cand[i] = 0; for (const j of peers[i]) cand[j] &= ~(1 << v[i]); }
+    for (const [i, m] of Object.entries(elim)) if (!v[i]) cand[i] &= ~m;
     const single = () => {
       if (bits(cand[target]) === 1) return true;
       for (const u of units) if (u.includes(target)) for (let d = 1; d <= 9; d++)
@@ -2977,13 +2979,13 @@ const HU = (() => {
 const SUS_FAST = 5, SUS_FLAG = 3;  // seconds since the previous entry; how many quick unexplained hits earn 🤖
 function suspOf(g, pz, sol, moves) {
   if (!pz || !sol || g?.cages || g?.settings?.kind === 'killer') return null;
-  const b = pz.split(''), idx = new Set(), fast = new Set(), missed = new Set(); let n = 0, prev = 0;
+  const b = pz.split(''), idx = new Set(), fast = new Set(), missed = new Set(), elim = {}; let n = 0, prev = 0;
   moves.forEach((m, k) => {
-    if (m.v && String(m.v) !== sol[m.c]) missed.add(m.c);  // a wrong digit shows red, which already narrows that cell down
+    if (m.v && String(m.v) !== sol[m.c]) { missed.add(m.c); elim[m.c] = (elim[m.c] || 0) | (1 << m.v); }  // a wrong digit shows red, which narrows things down
     else if (m.v && b[m.c] === '.' || m.v && b[m.c] !== sol[m.c]) {
       n++;
       // fixing a cell after a miss is a normal correction, not a suspicious hit
-      if (!missed.has(m.c) && !HU(b, m.c)) { idx.add(k); if (m.t - prev < SUS_FAST) fast.add(k); }  // no visible reason, and no time spent thinking either
+      if (!missed.has(m.c) && !HU(b.map((x, i) => x !== '.' && x !== sol[i] ? '.' : x), m.c, elim)) { idx.add(k); if (m.t - prev < SUS_FAST) fast.add(k); }  // no visible reason, and no time spent thinking either
     }
     b[m.c] = m.v ? String(m.v) : '.'; prev = m.t;
   });
