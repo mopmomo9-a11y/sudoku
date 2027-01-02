@@ -2977,11 +2977,13 @@ const HU = (() => {
 const SUS_FAST = 5, SUS_FLAG = 3;  // seconds since the previous entry; how many quick unexplained hits earn 🤖
 function suspOf(g, pz, sol, moves) {
   if (!pz || !sol || g?.cages || g?.settings?.kind === 'killer') return null;
-  const b = pz.split(''), idx = new Set(), fast = new Set(); let n = 0, prev = 0;
+  const b = pz.split(''), idx = new Set(), fast = new Set(), missed = new Set(); let n = 0, prev = 0;
   moves.forEach((m, k) => {
-    if (m.v && String(m.v) === sol[m.c] && b[m.c] === '.') {
+    if (m.v && String(m.v) !== sol[m.c]) missed.add(m.c);  // a wrong digit shows red, which already narrows that cell down
+    else if (m.v && b[m.c] === '.' || m.v && b[m.c] !== sol[m.c]) {
       n++;
-      if (!HU(b, m.c)) { idx.add(k); if (m.t - prev < SUS_FAST) fast.add(k); }  // no visible reason, and no time spent thinking either
+      // fixing a cell after a miss is a normal correction, not a suspicious hit
+      if (!missed.has(m.c) && !HU(b, m.c)) { idx.add(k); if (m.t - prev < SUS_FAST) fast.add(k); }  // no visible reason, and no time spent thinking either
     }
     b[m.c] = m.v ? String(m.v) : '.'; prev = m.t;
   });
