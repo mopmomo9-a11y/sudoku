@@ -109,7 +109,7 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .rkp .nav{display:flex;align-items:center;gap:8px;font-size:13px}
 .rkp .nv{width:26px;height:26px;border-radius:13px;padding:0;font-size:11px}.rkp .nv:disabled{opacity:.35}
 .rkr{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--peer)}
-.rkr .n{width:16px;color:var(--tx2);font-size:13px}.rkr .nm{flex:1;min-width:0;font-size:14px}.rkr .nm.me{font-weight:700;color:var(--ac)}.rkr .md{font-size:13px;white-space:nowrap}
+.rkr .n{width:16px;color:var(--tx2);font-size:13px}.rkr .nm{flex:1;min-width:0;font-size:14px}.rkr .nm.me{font-weight:700;color:var(--ac)}.rkr .md{font-size:13px;white-space:nowrap;display:flex;gap:7px;align-items:center}.rkr .md i{font-style:normal;display:inline-flex;align-items:center;gap:2px}.rkr .nm small{display:block;font-size:11px;color:var(--tx2);font-weight:400}svg.tr{width:16px;height:16px;vertical-align:-3px}.rklg{font-size:11px;color:var(--tx2);margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .drow:first-of-type{border-top:0}.dname{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .btnlink{text-decoration:none;display:block}
 .ghost .gb{display:flex;align-items:center;gap:6px}
@@ -208,6 +208,11 @@ input[type=range]{width:100%;padding:0;border:none;background:transparent}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="trG" x1="0" x2="1"><stop offset="0" stop-color="#f7d774"/><stop offset=".5" stop-color="#e5a823"/><stop offset="1" stop-color="#c98a0c"/></linearGradient>
+<linearGradient id="trS" x1="0" x2="1"><stop offset="0" stop-color="#f2f4f7"/><stop offset=".5" stop-color="#b9c0ca"/><stop offset="1" stop-color="#8e97a3"/></linearGradient>
+<symbol id="trophy" viewBox="0 0 24 24"><path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1.5A3.5 3.5 0 0 0 7.5 10M17 5h3v1.5A3.5 3.5 0 0 1 16.5 10" fill="none" stroke-width="1.8"/><rect x="10.8" y="12.5" width="2.4" height="4"/><path d="M7.5 20.5h9l-1-3.5h-7z"/></symbol>
+</defs></svg>
 <div id="app"><p class="muted">불러오는 중…</p></div>
 <div id="fx"></div>
 <div id="ov"></div>
@@ -976,7 +981,7 @@ function greetHTML() {
 }
 function renderHome() {
   onValue(ref(db, '.info/serverTimeOffset'), s => S.offset = s.val() || 0);
-  const H = { rooms: {}, stats: {}, bdg: {}, rk: { tab: 'battle', lv: 'all', wk: 0 }, cache: {} };
+  const H = { rooms: {}, stats: {}, bdg: {}, rk: { lv: 'all', wk: 'day', dd: 0 }, cache: {} };
   H_ref.h = H;
   const draw = () => {
     const live = Object.entries(H.rooms).filter(([, r]) => !r.solo && r.online > 0 && now() - (r.updatedAt || 0) < 3 * 60000)
@@ -1013,7 +1018,7 @@ function renderHome() {
       </div>
       <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${isV3() ? 'A·B 0시 · C 12시 · C 메달은 2개' : isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
-      ${rankCard(H, statsHTML)}`;
+      ${rankCard(H)}`;
   };
   $app.onclick = async e => {
     const rm = e.target.closest('[data-room]'); if (rm) { location.href = '?room=' + rm.dataset.room; return; }
@@ -1021,7 +1026,6 @@ function renderHome() {
     const a = el.dataset.h;
     if (a === 'google') { S.onGoogle = draw; linkGoogle(); return; }
     if (a === 'rename') { await renameMe(); draw(); return; }
-    if (a === 'rkt') { const was = H.rk.tab; H.rk.tab = el.dataset.v; if (H.rk.tab === 'battle' && H.rk.wk === 'day') H.rk.wk = 0; if (H.rk.tab === 'medal' && was !== 'medal') { H.rk.wk = 'day'; H.rk.dd = 0; } /* 1위 탈환전 opens on today */ rankLoad(H, draw); draw(); return; }
     if (a === 'rkl') { H.rk.lv = el.dataset.v; draw(); return; }
     if (a === 'rky') { H.rk.wk = el.dataset.v === 'year' ? 'year' : el.dataset.v === 'day' ? 'day' : 0; H.rk.dd = 0; rankLoad(H, draw); draw(); return; }
     if (a === 'rkw' && H.rk.wk === 'day') { H.rk.dd = Math.max(0, Math.min(6, (H.rk.dd || 0) + +el.dataset.v)); rankLoad(H, draw); draw(); return; }
@@ -1085,6 +1089,7 @@ function renderHome() {
   };
   H_ref.act = (h, v) => { const f = document.createElement('span'); f.dataset.h = h; f.dataset.v = v; f.dataset.ok = '1'; f.hidden = true; $app.appendChild(f); f.click(); f.remove(); };
   S.redraw = draw;
+  rankLoad(H, draw);  // the ranking opens on today
   onValue(ref(db, 'roomIndex'), s => { H.rooms = s.val() || {}; draw(); setTimeout(() => sweepStale(H.rooms), 3000); });
   setInterval(() => sweepStale(H.rooms), 10 * 60000);
   onValue(ref(db, `stats/${weekKey()}`), s => {
@@ -1125,15 +1130,21 @@ const thisYear = () => new Date(realNow() + 9 * 3600000).getUTCFullYear();
 const yearOfDay = day => +day.slice(1, 5);
 // weeks of this year only (the week holding Jan 1 counts)
 function rankMaxBack() { let n = 0; while (n < 53 && new Date(wkStartAt(n + 1).getTime() + 6 * 86400000).getUTCFullYear() === thisYear()) n++; return n; }
-function rankPath(H) {
-  const battle = H.rk.tab === 'battle', y = H.rk.wk === 'year';
-  if (!battle && H.rk.wk === 'day') return H.rk.dd ? `daily/${dayKey(H.rk.dd)}` : null;  // today comes live from H.day
-  return battle ? (y ? `statsY/${thisYear()}` : H.rk.wk === 0 ? null : `stats/${wkKeyAt(H.rk.wk)}`) : (y ? `medalsY/${thisYear()}` : `medals/${wkKeyAt(H.rk.wk)}`);
+// the ranking shows battle trophies and 1위 탈환전 medals together; which stored lists a period needs
+function rankPaths(H) {
+  const w = H.rk.wk;
+  if (w === 'day') { const dk = dayKey(H.rk.dd || 0); return [`statsD/${dk}`, ...(H.rk.dd ? [`daily/${dk}`] : [])]; }  // today's sets come live from H.day
+  if (w === 'year') return [`statsY/${thisYear()}`, `medalsY/${thisYear()}`];
+  return [...(w === 0 ? [] : [`stats/${wkKeyAt(w)}`]), `medals/${wkKeyAt(w)}`];  // this week's battle stats are live in H.stats
 }
 function rankLoad(H, draw) {
-  const path = rankPath(H); if (!path || H.cache[path] && Date.now() - H.cache[path].at < 60000) return;
-  get(ref(db, path)).then(x => { H.cache[path] = { at: Date.now(), v: x.val() || {} }; draw(); }).catch(() => {});
+  for (const path of rankPaths(H)) {
+    const ttl = path.startsWith('statsD/') && !H.rk.dd ? 15000 : 60000;
+    if (H.cache[path] && Date.now() - H.cache[path].at < ttl) continue;
+    get(ref(db, path)).then(x => { H.cache[path] = { at: Date.now(), v: x.val() || {} }; draw(); }).catch(() => {});
+  }
 }
+const trophy = silver => `<svg class="tr" fill="url(#${silver ? 'trS' : 'trG'})" stroke="${silver ? '#8e97a3' : '#c98a0c'}"><use href="#trophy"/></svg>`;
 // medal tally for one day from its sets' runs, shaped like medals/{week}
 function dayMedals(day, dk) {
   const out = {};
@@ -1146,42 +1157,41 @@ function dayMedals(day, dk) {
   }
   return out;
 }
-function rankCard(H, liveBattleHTML) {
-  // two views: battle points, or 1st-place-retake medals (by level); period: a week (◀ ▶) or this year
-  const battle = H.rk.tab === 'battle', y = H.rk.wk === 'year', dd = !battle && H.rk.wk === 'day', path = rankPath(H);
-  let data = dd && !H.rk.dd ? H.day : path ? H.cache[path]?.v : null;
-  const row = (i, pid, r, right) => `<div class="rkr"><span class="n">${i + 1}</span>${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span>${right}</div>`;
+function rankCard(H) {
+  // one list: battle trophies (gold 1st / silver 2nd) + 1위 탈환전 medals (🥇 / 🥈, a C medal counts 2); period: a day, a week or this year
+  const w = H.rk.wk, y = w === 'year', dd = w === 'day', lv = H.rk.lv, c = p => H.cache[p]?.v;
+  const dk = dayKey(H.rk.dd || 0);
+  const battle = lv !== 'all' ? {} : dd ? c(`statsD/${dk}`) : y ? c(`statsY/${thisYear()}`) : w === 0 ? H.stats : c(`stats/${wkKeyAt(w)}`);
+  const medRaw = dd ? (H.rk.dd ? c(`daily/${dk}`) : H.day) : y ? c(`medalsY/${thisYear()}`) : c(`medals/${wkKeyAt(w)}`);
   let body;
-  if (battle) {
-    if (!path) body = liveBattleHTML;
-    else if (!data) body = '<p class="muted">불러오는 중…</p>';
-    else {
-      const st = Object.entries(data).sort((a, b) => b[1].points - a[1].points || b[1].wins - a[1].wins).slice(0, 30);
-      body = st.length ? '<table><tr class="muted"><td></td><td>이름</td><td class="r">점수</td><td class="r">1등</td><td class="r">판</td></tr>' +
-        st.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 26)} ${esc(nm(pid, r.name))}</td><td class="r">${r.points}</td><td class="r">${r.wins || 0}</td><td class="r">${r.played || 0}</td></tr>`).join('') + '</table>'
-        : '<p class="muted">이 기간 대전 기록이 없어요.</p>';
-    }
-  } else if (!data) body = '<p class="muted">불러오는 중…</p>';
+  if (!battle || !medRaw) body = '<p class="muted">불러오는 중…</p>';
   else {
-    if (dd) data = dayMedals(data, dayKey(H.rk.dd));  // one day: count each set's current 1st and 2nd per person
-    const lv = H.rk.lv, m = r => lv === 'all' ? DAILY.reduce((a, df) => ({ g: a.g + (r[df]?.g || 0), s: a.s + (r[df]?.s || 0) }), { g: 0, s: 0 }) : { g: r[lv]?.g || 0, s: r[lv]?.s || 0 };
-    const st = Object.entries(data).map(([pid, r]) => [pid, r, m(r)]).filter(x => x[2].g + x[2].s > 0).sort((a, b) => b[2].g - a[2].g || b[2].s - a[2].s).slice(0, 30);
-    body = st.length ? st.map(([pid, r, c], i) => row(i, pid, r, `<span class="md">${[c.g ? `🥇 ${c.g}` : '', c.s ? `🥈 ${c.s}` : ''].filter(Boolean).join(' · ')}</span>`)).join('')
-      : '<p class="muted">이 기간 메달 기록이 없어요.</p>';
-    body += `<p class="muted" style="font-size:11px;margin:8px 0 0">${dd && !H.rk.dd ? '오늘은 진행 중이라 지금 1·2위 기준이에요 · ' : ''}메달은 하루가 끝나면 세트별 최종 1·2위에게 정산돼요</p>`;
+    const med = dd ? dayMedals(medRaw, dk) : medRaw, all = {};
+    for (const [pid, r] of Object.entries(battle || {})) all[pid] = { name: r.name, av: r.av, T: r.wins || 0, t: r.seconds || 0, pt: r.points || 0, g: 0, s: 0 };
+    for (const [pid, r] of Object.entries(med || {})) {
+      const o = all[pid] = all[pid] || { name: r.name, av: r.av, T: 0, t: 0, pt: 0, g: 0, s: 0 };
+      if (!o.av) o.av = r.av;
+      for (const df of lv === 'all' ? DAILY : [lv]) { o.g += r[df]?.g || 0; o.s += r[df]?.s || 0; }
+    }
+    const st = Object.entries(all).filter(([, o]) => o.T + o.t + o.g + o.s + o.pt > 0)
+      .sort((a, b) => (b[1].T + b[1].g) - (a[1].T + a[1].g) || (b[1].t + b[1].s) - (a[1].t + a[1].s) || b[1].pt - a[1].pt).slice(0, 30);
+    const md = o => [o.T ? `<i>${trophy(false)}${o.T}</i>` : '', o.t ? `<i>${trophy(true)}${o.t}</i>` : '', o.g ? `<i>🥇${o.g}</i>` : '', o.s ? `<i>🥈${o.s}</i>` : ''].join('');
+    body = st.length ? st.map(([pid, o], i) => `<div class="rkr"><span class="n">${i + 1}</span>${avHTML(pid === S.pid ? publicAv() : o.av, null, 26)}<span class="nm ${pid === S.pid ? 'me' : ''}">${esc(nm(pid, o.name))}${o.pt ? `<small>⚔️ ${o.pt}점</small>` : ''}</span><span class="md">${md(o)}</span></div>`).join('')
+      : `<p class="muted">이 기간 기록이 없어요.</p>`;
+    body += `<div class="rklg">${lv === 'all' ? `<span>${trophy(false)} 대전 1위</span><span>${trophy(true)} 대전 2위</span>` : ''}<span>🥇 탈환전 1위</span><span>🥈 탈환전 2위 · C는 2개</span></div>`;
+    if (dd && !H.rk.dd) body += '<p class="muted" style="font-size:11px;margin:4px 0 0">오늘 탈환전 메달은 지금 1·2위 기준이에요 · 하루가 끝나면 확정돼요</p>';
+    if (lv !== 'all') body += '<p class="muted" style="font-size:11px;margin:4px 0 0">레벨을 고르면 그 레벨의 탈환전 메달만 보여요</p>';
   }
-  const wk = y ? 0 : H.rk.wk, maxB = rankMaxBack();
+  const wk = y ? 0 : w, maxB = rankMaxBack();
   const dLab = n => { const k = dayKey(n), dt = new Date(Date.UTC(+k.slice(1, 5), +k.slice(5, 7) - 1, +k.slice(7, 9))); return `${dt.getUTCMonth() + 1}월 ${dt.getUTCDate()}일 (${'일월화수목금토'[dt.getUTCDay()]})${n ? '' : ' 오늘'}`; };
   const nav = dd ? `<button class="nv" data-h="rkw" data-v="1" ${H.rk.dd >= 6 ? 'disabled' : ''} aria-label="전날">◀</button><b>${dLab(H.rk.dd)}</b><button class="nv" data-h="rkw" data-v="-1" ${!H.rk.dd ? 'disabled' : ''} aria-label="다음 날">▶</button>`
     : y ? `<b>${thisYear()}년 누적</b>` : `<button class="nv" data-h="rkw" data-v="1" ${wk >= maxB ? 'disabled' : ''} aria-label="지난 주">◀</button><b>${wkLabelAt(wk)}</b><button class="nv" data-h="rkw" data-v="-1" ${wk === 0 ? 'disabled' : ''} aria-label="다음 주">▶</button>`;
   const lvs = [['all', '전체'], ['normal', '보통'], ['hard', '어려움'], ['expert', '최상'], ['hardatk', '맞춤'], ['hidden', '숨김']];
   return `<div class="card"><div style="font-weight:600;margin-bottom:8px">🏆 순위</div>
-    <div class="seg"><span class="${battle ? 'on' : ''}" data-h="rkt" data-v="battle">대전 점수</span><span class="${battle ? '' : 'on'}" data-h="rkt" data-v="medal">1위 탈환전</span></div>
-    ${battle ? '' : `<div class="lvc">${lvs.map(([k, l]) => `<span class="${H.rk.lv === k ? 'on' : ''}" data-h="rkl" data-v="${k}">${l}</span>`).join('')}</div>`}
-    <div class="rkp"><div class="nav">${nav}</div><div class="seg mini ${battle ? '' : 'm3'}">${battle ? '' : `<span class="${dd ? 'on' : ''}" data-h="rky" data-v="day">일간</span>`}<span class="${y || dd ? '' : 'on'}" data-h="rky" data-v="week">주간</span><span class="${y ? 'on' : ''}" data-h="rky" data-v="year">올해</span></div></div>
+    <div class="lvc">${lvs.map(([k, l]) => `<span class="${lv === k ? 'on' : ''}" data-h="rkl" data-v="${k}">${l}</span>`).join('')}</div>
+    <div class="rkp"><div class="nav">${nav}</div><div class="seg mini m3"><span class="${dd ? 'on' : ''}" data-h="rky" data-v="day">일간</span><span class="${y || dd ? '' : 'on'}" data-h="rky" data-v="week">주간</span><span class="${y ? 'on' : ''}" data-h="rky" data-v="year">올해</span></div></div>
     ${body}</div>`;
 }
-
 // ---------- medals ----------
 // Whoever opens the home screen settles finished days: for each set, the final 1st and 2nd place get a medal.
 async function settleDaily() {
@@ -2016,7 +2026,7 @@ async function finalize(gid) {
   const NR = Object.keys(results).length;
   const add = (r, p) => cur => {
     cur = cur || { points: 0, wins: 0, played: 0 };
-    cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0;
+    cur.name = r.name; cur.points += r.points; cur.wins += r.rank === 1 ? 1 : 0; cur.seconds = (cur.seconds || 0) + (r.rank === 2 ? 1 : 0);
     if (isTeam(g)) { const av = g.players?.[p]?.av; if (av) cur.av = av; return cur; }  // team games: points only, no stage
     cur.played += 1;
     const pct = NR >= 2 && r.state === 'done' && r.rank > 0 ? (NR - r.rank) / (NR - 1) : 0;
@@ -2037,6 +2047,7 @@ async function finalize(gid) {
     await runTransaction(ref(db, `rooms/${S.room}/totals/${p}`), add(r, p));
     await runTransaction(ref(db, `stats/${mk}/${p}`), add(r, p)).catch(() => {});
     await runTransaction(ref(db, `statsY/${thisYear()}/${p}`), add(r, p)).catch(() => {});
+    await runTransaction(ref(db, `statsD/${dayKey()}/${p}`), add(r, p)).catch(() => {});  // for the daily ranking view
   }
 }
 
