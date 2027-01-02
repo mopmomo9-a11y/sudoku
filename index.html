@@ -667,7 +667,7 @@ const isFour = isV3;  // (kept name used by the helpers below)
 const LEVEL_HOLD_CAP = 2;
 const medalW = (day, k) => isV3(day) && /_c$/.test(k) ? 2 : 1;  // how many medals a set's 1st / 2nd is worth
 const isNewRule = (day = dayKey()) => day >= NEW_SETS_FROM;
-const setsOf = (day = dayKey()) => isV3(day) ? [['', 'A', 0], ['_b', 'B', 0], ['_c', 'C', 12]] : isNewRule(day) ? [['', 'A', 0], ['_b', 'B', 12]] : [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
+const setsOf = (day = dayKey()) => day >= 'd20270103' ? [['', 'A', 0], ['_b', 'B', 0], ['_c', 'C', 17]] : isV3(day) ? [['', 'A', 0], ['_b', 'B', 0], ['_c', 'C', 12]] : isNewRule(day) ? [['', 'A', 0], ['_b', 'B', 12]] : [['', 'A', 0], ['_b', 'B', 8], ['_c', 'C', 16]];
 const keysOf = (day = dayKey()) => DAILY.flatMap(df => setsOf(day).map(([sf]) => df + sf));
 const ALL_KEYS = DAILY.flatMap(df => ['', '_b', '_c', '_d'].map(sf => df + sf));  // every key a past day may hold
 const heldFirsts = day => keysOf().filter(k => bestRun(day?.[k]?.runs)?.[0] === S.pid).length;
@@ -679,6 +679,11 @@ const dBase = k => String(k).replace(/_[bcd]$/, ''), dSet = k => /_d$/.test(k) ?
 const dOpenHour = k => setsOf().find(x => x[1] === dSet(k))?.[2] ?? 24;
 const kstMs = () => (realNow() + 9 * 3600000) % 86400000;  // ms since midnight, Korea time
 const dIsOpen = k => kstMs() >= dOpenHour(k) * 3600000;
+// from 2027-01-03, A and B stop taking new attempts at 19:00 (a run started before then still counts)
+const CLOSE_FROM = 'd20270103', DCLOSE_H = 19;
+const dCloseHour = k => dayKey() >= CLOSE_FROM && !/_c$/.test(k) ? DCLOSE_H : null;
+const dClosed = k => dCloseHour(k) != null && kstMs() >= dCloseHour(k) * 3600000;
+const dLeft = (d, k) => dClosed(k) ? 0 : DAILY_TRIES - (d?.tries?.[S.pid] || 0);  // a closed set only allows practice
 const dOpensIn = k => Math.max(0, dOpenHour(k) * 3600000 - kstMs());
 const MEDAL_FROM = 'd20261230';  // medals (1st/2nd per set) count from this day on
 const DLABEL = { normal: '보통', hard: '어려움', expert: '최상', hardatk: '맞춤', hidden: '숨김' };  // hardatk: the set whose game is designed each day (was 방해)
@@ -1000,13 +1005,14 @@ function renderHome() {
       // sets whose difficulty is picked each day show it next to the letter (a secret attack mode only to its setter)
       const md = isModeKey(k) ? dMode(d) : null, lv = !dPickable(k) ? null : isModeKey(k) ? (md?.pid === S.pid ? md.lv : null) : dLevel(k, d);
       const tag = !dPickable(k) ? '' : lv ? LV_IC[lv] : md ? '🎲' : '';  // icon only: three sets share a narrow row (name is in the popup)
-      const left = DAILY_TRIES - (d?.tries?.[S.pid] || 0), capped = left > 0 && dCapped(H.day, k);
+      const left = dLeft(d, k), capped = left > 0 && dCapped(H.day, k);
       const pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
       const btn = left <= 0 ? ['연습', ''] : capped ? [capLabel(), ''] : isModeKey(k) && !md ? (wait ? ['⏳', ''] : ['정하기', 'pri']) : ['도전', 'pri'];
-      return `<div class="dcell" data-h="dcell" data-v="${k}"><div class="dtop"><span class="dttl"><b>${dSet(k)}</b>${tag ? `<span class="dtag">${tag}</span>` : ''}</span><button class="sm ${btn[1]}" data-h="dgo" data-v="${k}">${btn[0]}</button></div><div class="dline ${b ? (b[0] === S.pid ? 'me' : '') : 'muted'}">${b ? `👑 ${esc(nm(b[0], b[1].name))}` : '1위 없음'}</div>${b ? `<div class="dline muted" style="font-size:11px">${runTime(b[1])}</div>` : ''}</div>`;
+      return `<div class="dcell" data-h="dcell" data-v="${k}"><div class="dtop"><span class="dttl"><b>${dSet(k)}</b>${tag ? `<span class="dtag">${tag}</span>` : ''}</span>${dClosed(k) && !d?.puzzle ? '' : `<button class="sm ${btn[1]}" data-h="dgo" data-v="${k}">${btn[0]}</button>`}</div><div class="dline ${b ? (b[0] === S.pid ? 'me' : '') : 'muted'}">${b ? `${dClosed(k) ? '🏁' : '👑'} ${esc(nm(b[0], b[1].name))}` : dClosed(k) ? '🏁 마감' : '1위 없음'}</div>${b ? `<div class="dline muted" style="font-size:11px">${runTime(b[1])}</div>` : ''}</div>`;
     };
     const dRows = DAILY.map(df => `<div class="drow"><b class="dlv">${DLABEL[df]}</b><div class="dcells" style="grid-template-columns:repeat(${setsOf().length},minmax(0,1fr))">${setsOf().map(([sf]) => dCell(df + sf)).join('')}</div></div>`).join('');
-    const nextOpen = Math.min(...keysOf().filter(k => !dIsOpen(k)).map(dOpensIn));
+    const nextOpen = Math.min(...keysOf().filter(k => !dIsOpen(k)).map(dOpensIn),
+      ...keysOf().filter(k => dCloseHour(k) != null && !dClosed(k)).map(k => dCloseHour(k) * 3600000 - kstMs()));  // also redraw when A·B close
     const prioEnd = Math.min(...keysOf().filter(k => isModeKey(k) && dIsOpen(k) && !dMode(H.day?.[k])).map(k => dPrio(k)?.left ?? Infinity));
     const nextT = Math.min(nextOpen, isFinite(prioEnd) ? prioEnd % 60000 || 60000 : Infinity);  // priority countdown ticks each minute
     clearTimeout(H.openT); if (isFinite(nextT)) H.openT = setTimeout(draw, Math.min(nextT + 500, 60000));
@@ -1016,7 +1022,7 @@ function renderHome() {
         ${(gi => gi ? ''
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
       </div>
-      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${isV3() ? 'A·B 0시 · C 12시 · C 메달은 2개' : isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
+      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${dayKey() >= CLOSE_FROM ? 'A·B 0~19시 · C 17시~ · C 메달 2개' : isV3() ? 'A·B 0시 · C 12시 · C 메달은 2개' : isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
       ${rankCard(H)}`;
   };
@@ -1044,7 +1050,7 @@ function renderHome() {
     }
     if (a === 'dgo') {
       if (!dIsOpen(el.dataset.v)) { toast(`${dSet(el.dataset.v)} 세트는 ${String(dOpenHour(el.dataset.v)).padStart(2, '0')}:00에 열려요`); return; }
-      const df = el.dataset.v, left = DAILY_TRIES - (H.day?.[df]?.tries?.[S.pid] || 0);
+      const df = el.dataset.v, left = dLeft(H.day?.[df], df);
       if (left > 0 && dCapped(H.day, df)) {  // try is kept for later
         alert(`${isFour() ? `${DLABEL[dBase(df)]}에서 ` : ''}지금 1위를 ${isFour() ? heldInLevel(H.day, df) : heldFirsts(H.day)}개 유지 중이에요 👑\n다른 사람에게도 기회를 주세요!\n\n누가 1위를 빼앗으면 남은 세트에 다시 도전할 수 있어요. 도전 기회는 그대로 남아 있어요.`); return;
       }
@@ -1318,7 +1324,7 @@ $ov.addEventListener('click', e => {
 });
 // status, yesterday's 1st and the one action button for a set, shown in its popup from home
 function dHomeBox(H, k) {
-  const d = H.day?.[k] || {}, yb = bestRun(H.yday?.[k]?.runs), left = DAILY_TRIES - (d.tries?.[S.pid] || 0);
+  const d = H.day?.[k] || {}, yb = bestRun(H.yday?.[k]?.runs), left = dLeft(d, k);
   const capped = left > 0 && dCapped(H.day, k);
   const md = isModeKey(k) ? dMode(d) : null, pr = isModeKey(k) && !md ? dPrio(k) : null, wait = pr && pr.pid !== S.pid;
   const lv = !isModeKey(k) ? dLevel(k, d) : null;
@@ -1328,6 +1334,7 @@ function dHomeBox(H, k) {
       : lv ? `${LV_IC[lv]} ${LEVEL[lv]}${isHidKey(k) ? ' · 🙈 틀려도 알려 주지 않아요' : ''}` : '난이도: 첫 도전자가 정해요',
     left > 0 && dForfeitNeed(H.day, k) ? `⚠️ A·B 모두 1위라, 도전하려면 기록이 늦은 ${dSet(dForfeitNeed(H.day, k).key)} 세트의 1위를 포기해야 해요 (기록 없이 "포기"로 표시)` : null,
     isV3() && /_c$/.test(k) ? '🥇·🥈 메달이 2개씩이에요' : null,
+    dCloseHour(k) != null ? (dClosed(k) ? `🏁 ${dCloseHour(k)}:00에 마감됐어요 · 1위 확정` : (m => `⏰ ${dCloseHour(k)}:00 마감 · ${m >= 60 ? `${Math.floor(m / 60)}시간 ` : ''}${m % 60}분 남음`)(Math.ceil((dCloseHour(k) * 3600000 - kstMs()) / 60000))) : null,
     left > 0 && !capped && !wait ? '기회는 하루 한 번 · 시작하면 나가도 다시 도전할 수 없어요' : null
   ].filter(Boolean).map(t => `<div class="muted" style="font-size:13px;margin:2px 0">${t}</div>`).join('');
   const [label, cls] = left <= 0 ? ['연습하기 (기록 없음)', ''] : capped ? [`👑 1위 ${isFour() ? `${DLABEL[dBase(k)]}에서 ${LEVEL_HOLD_CAP}` : DAILY_HOLD_CAP}개 유지 중 · 지금은 도전 불가`, '']
@@ -1548,6 +1555,7 @@ async function startDaily() {
       const r = await runTransaction(ref(db, `daily/${day}/${df}/puzzle`), cur => cur ? undefined : gen);
       pz = r.snapshot.val() || gen;
     }
+    if (dClosed(df)) S.daily.practice = true;  // closed: no new attempts
     if (!S.daily.practice) {
       const t = await runTransaction(ref(db, `daily/${day}/${df}/tries/${S.pid}`), cur => (cur || 0) >= DAILY_TRIES ? undefined : (cur || 0) + 1);
       if (!t.committed) { S.daily.practice = true; toast('오늘 도전 횟수를 다 써서 연습으로 진행해요'); }
