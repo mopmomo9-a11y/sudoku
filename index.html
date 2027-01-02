@@ -679,9 +679,11 @@ const dBase = k => String(k).replace(/_[bcd]$/, ''), dSet = k => /_d$/.test(k) ?
 const dOpenHour = k => setsOf().find(x => x[1] === dSet(k))?.[2] ?? 24;
 const kstMs = () => (realNow() + 9 * 3600000) % 86400000;  // ms since midnight, Korea time
 const dIsOpen = k => kstMs() >= dOpenHour(k) * 3600000;
-// from 2027-01-03, A and B stop taking new attempts at 19:00 (a run started before then still counts)
-const CLOSE_FROM = 'd20270103', DCLOSE_H = 19;
-const dCloseHour = k => dayKey() >= CLOSE_FROM && !/_c$/.test(k) ? DCLOSE_H : null;
+// (A·B closing at 19:00 was planned, then dropped: no set closes during the day)
+// from 2027-01-03, starting C gives up whichever of that level's A and B you have not tried yet
+const CLOSE_FROM = 'd20270103';
+const dCloseHour = k => null;
+const dSkipAB = k => dayKey() >= CLOSE_FROM && /_c$/.test(k) ? [dBase(k), dBase(k) + '_b'].filter(x => !(H_ref.h?.day?.[x]?.tries?.[S.pid] > 0)) : [];
 const dClosed = k => dCloseHour(k) != null && kstMs() >= dCloseHour(k) * 3600000;
 const dLeft = (d, k) => dClosed(k) ? 0 : DAILY_TRIES - (d?.tries?.[S.pid] || 0);  // a closed set only allows practice
 const dOpensIn = k => Math.max(0, dOpenHour(k) * 3600000 - kstMs());
@@ -1022,7 +1024,7 @@ function renderHome() {
         ${(gi => gi ? ''
           : `<div class="row" style="margin-top:12px"><span class="muted">구글 계정 미연결 · 연결하면 기기를 바꿔도 기록이 유지됩니다</span><button class="sm" data-h="google" style="white-space:nowrap;flex-shrink:0">구글 연결</button></div>`)(googleInfo())}
       </div>
-      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${dayKey() >= CLOSE_FROM ? 'A·B 0~19시 · C 17시~ · C 메달 2개' : isV3() ? 'A·B 0시 · C 12시 · C 메달은 2개' : isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
+      <div class="card"><div class="row" style="margin-bottom:6px"><span class="muted">오늘의 1위 탈환전</span><span class="muted" style="font-size:11px">${dayKey() >= CLOSE_FROM ? 'A·B 0시 · C 17시 · C 메달 2개' : isV3() ? 'A·B 0시 · C 12시 · C 메달은 2개' : isNewRule() ? `A 0시 · B 12시 오픈 · <b style="color:var(--tx)">👑 지금 1위 ${heldFirsts(H.day)}/${DAILY_HOLD_CAP}</b>` : 'A 0시 · B 8시 · C 16시 오픈 · 세트마다 한 번'}</span></div>${dRows}</div>
       <div class="card rooms"><div class="muted" style="margin-bottom:4px">진행 중인 방</div>${roomsHTML}</div>
       ${rankCard(H)}`;
   };
@@ -1055,6 +1057,14 @@ function renderHome() {
         alert(`${isFour() ? `${DLABEL[dBase(df)]}에서 ` : ''}지금 1위를 ${isFour() ? heldInLevel(H.day, df) : heldFirsts(H.day)}개 유지 중이에요 👑\n다른 사람에게도 기회를 주세요!\n\n누가 1위를 빼앗으면 남은 세트에 다시 도전할 수 있어요. 도전 기회는 그대로 남아 있어요.`); return;
       }
       let pre = el.dataset.ok === '1';  // came from the set popup, which already showed what starts
+      const skip = left > 0 ? dSkipAB(df) : [];
+      if (skip.length) {
+        if (!confirm(`${DLABEL[dBase(df)]} ${skip.map(dSet).join('·')} 세트를 아직 안 했어요.\nC에 바로 도전하면 ${skip.map(dSet).join('·')} 세트는 "포기"로 처리되고, 오늘 다시 도전할 수 없어요.\n\n포기하고 C에 도전할까요?`)) return;
+        const day = dayKey(), up = {};
+        for (const x of skip) { up[`daily/${day}/${x}/tries/${S.pid}`] = DAILY_TRIES; up[`daily/${day}/${x}/quit/${S.pid}`] = { name: S.name, at: serverTimestamp(), skip: true }; }
+        try { await update(ref(db), up); } catch (e) { toast('포기 처리 실패: 인터넷 연결을 확인해 주세요'); return; }
+        pre = true;
+      }
       const ff = left > 0 ? dForfeitNeed(H.day, df) : null;
       if (ff) {
         if (!confirm(`${DLABEL[dBase(df)]} A·B 모두 1위예요 👑\nC에 도전하려면 기록이 늦은 ${dSet(ff.key)} 세트(${runTime(ff.run)})의 1위를 포기해야 해요.\n포기한 세트는 기록 없이 "포기"로 표시되고, 되돌릴 수 없어요.\n\n${dSet(ff.key)} 세트를 포기하고 C에 도전할까요?`)) return;
@@ -1334,6 +1344,7 @@ function dHomeBox(H, k) {
       : lv ? `${LV_IC[lv]} ${LEVEL[lv]}${isHidKey(k) ? ' · 🙈 틀려도 알려 주지 않아요' : ''}` : '난이도: 첫 도전자가 정해요',
     left > 0 && dForfeitNeed(H.day, k) ? `⚠️ A·B 모두 1위라, 도전하려면 기록이 늦은 ${dSet(dForfeitNeed(H.day, k).key)} 세트의 1위를 포기해야 해요 (기록 없이 "포기"로 표시)` : null,
     isV3() && /_c$/.test(k) ? '🥇·🥈 메달이 2개씩이에요' : null,
+    dSkipAB(k).length && dLeft(d, k) > 0 ? `⚠️ 아직 안 한 ${dSkipAB(k).map(dSet).join('·')} 세트는 C를 시작하면 "포기"로 처리돼요` : null,
     dCloseHour(k) != null ? (dClosed(k) ? `🏁 ${dCloseHour(k)}:00에 마감됐어요 · 1위 확정` : (m => `⏰ ${dCloseHour(k)}:00 마감 · ${m >= 60 ? `${Math.floor(m / 60)}시간 ` : ''}${m % 60}분 남음`)(Math.ceil((dCloseHour(k) * 3600000 - kstMs()) / 60000))) : null,
     left > 0 && !capped && !wait ? '기회는 하루 한 번 · 시작하면 나가도 다시 도전할 수 없어요' : null
   ].filter(Boolean).map(t => `<div class="muted" style="font-size:13px;margin:2px 0">${t}</div>`).join('');
