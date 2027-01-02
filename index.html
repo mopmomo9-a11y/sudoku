@@ -76,7 +76,7 @@ tr.click{cursor:pointer}
 #ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:10;overflow:auto}
 #ov .in{max-width:480px;margin:20px auto;background:var(--bg);border-radius:12px;padding:12px}
 .track{position:relative;height:8px;margin:4px 0 2px}
-.track i{position:absolute;top:0;width:2px;height:8px;background:var(--dg)}
+.track i{position:absolute;top:0;width:2px;height:8px;background:var(--dg)}.track i.su{background:#f08c00;height:5px;top:3px}.cell.sus{position:relative}.cell.sus::after{content:'';position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:#f08c00}
 input[type=range]{width:100%;padding:0;border:none;background:transparent}
 .playarea{position:relative}
 .cd{position:absolute;inset:-4px;background:var(--bg);display:none;align-items:center;justify-content:center;flex-direction:column;z-index:3;border-radius:8px}
@@ -1370,11 +1370,15 @@ async function openDaily(df, d, box = null) {
   const hist = Object.values(d?.hist || {}).sort((a, b) => a.at - b.at);
   $ov.innerHTML = `<div class="in"><div class="top"><b>${box ? dName(df) : `오늘의 ${dName(df)} 순위`}</b><button class="sm" data-rp="close">닫기</button></div>
     ${box ? box.info + '<div class="muted" style="margin:12px 0 4px">오늘 기록</div>' : ''}
-    ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
+    ${runs.length ? '<table>' + runs.map(([pid, r], i) => `<tr><td>${i + 1}</td><td class="${pid === S.pid ? 'me' : ''}">${avHTML(pid === S.pid ? publicAv() : r.av, null, 24)} ${esc(nm(pid, r.name))}${i === 0 ? ' 👑<span id="susMark"></span>' : ''}</td><td class="r">${runTime(r)}</td><td class="r muted">${clock(r.at)}</td></tr>`).join('') + '</table><p class="muted">리플레이는 내일 1위 것만 공개돼요.</p>' : '<p class="muted">아직 완주한 사람이 없어요.</p>'}
     ${meas.length ? `<div class="muted" style="margin:10px 0 4px">📏 측정 기록 (1위 양보 · 순위 제외)</div>${meas.map(([pid, r]) => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(nm(pid, r.name))}</span><span class="muted">${runTime(r)} · ${clock(r.at)}</span></div>`).join('')}` : ''}
     ${others.length ? `<div class="muted" style="margin:10px 0 4px">완주 못 한 사람</div>${others.map(pid => `<div class="row" style="font-size:13px;padding:2px 0"><span class="${pid === S.pid ? 'me' : ''}">${esc(names[pid])}</span><span><span class="${d?.quit?.[pid] || !d?.start?.[pid] || realNow() - d.start[pid] > DSTALE ? 'pen' : 'muted'}">${d?.quit?.[pid] ? '포기 · ' + clock(d.quit[pid].at) : (!d?.start?.[pid] || realNow() - d.start[pid] > DSTALE) ? '중단' : '도전 중 · ' + clock(d.start[pid])}</span>${isAdmin() && admRetry() ? ` <button class="sm" data-drst="${esc(pid)}" data-k="${esc(df)}" data-nm="${esc(names[pid])}">기회 돌려주기</button>` : ''}</span></div>`).join('')}` : ''}
     ${hist.length ? `<div class="muted" style="margin:10px 0 4px">1위가 바뀐 흐름</div>${hist.map(h => `<div class="row" style="font-size:13px;padding:2px 0"><span>${clock(h.at)} ${esc(nm(h.pid, h.name))}</span><span>${runTime(h)}</span></div>`).join('')}` : ''}
     ${box ? box.yest + box.btn : ''}</div>`;
+  if (runs[0]?.[1]?.room && runs[0][1].gid) suspOfRun(runs[0][1], runs[0][0]).then(x => {  // only today's 1st is checked
+    const el = document.getElementById('susMark');
+    if (el && x?.flag) { el.textContent = ' 🤖'; el.title = `논리로 알 수 없던 칸을 바로 맞힌 입력이 많아요 (${x.s}/${x.n}칸)`; el.style.cursor = 'help'; el.onclick = ev => { ev.stopPropagation(); toast(el.title); }; }
+  });
   $ov.style.display = 'block';
 }
 
@@ -2257,6 +2261,7 @@ function boardHTML(bs, puzzle, o = {}) {
       if (o.sf && o.sf.has(i)) cl.push('sf'); else if (o.gv && o.gv.has(i)) cl.push('gv');
       if (o.flash && o.flash.has(i)) cl.push('flash');
       if (i === sel) cl.push('sel');
+      if (o.sus?.has(i)) cl.push('sus');
       let kc = '';
       if (cg) {  // killer cage: dashed outline inside the cells, sum in the cage's first cell
         cl.push('k'); if (sel != null && cg[sel] === cg[i]) cl.push('kin');  // selected cell's cage stands out
@@ -2928,6 +2933,65 @@ $ov.addEventListener('click', async e => {
   else if (a === 'rp') { const x = S.pf.list?.[+el.dataset.i]; if (x) { S.pf = null; openReplay(x.gid, S.pid, x.room, x.g, 'recs'); } }
 });
 
+// ---------- suspicious moves ----------
+// Could a person have known this cell at that moment? From the board as it was, the cell must be a single
+// (only digit left for it, or the only spot for a digit in its row / column / box) after pointing, claiming and
+// naked pairs. If not, the right digit went in without a visible reason (a lucky guess, or copied from a solver).
+const HU = (() => {
+  const units = [];
+  for (let r = 0; r < 9; r++) units.push([...Array(9).keys()].map(c => r * 9 + c));
+  for (let c = 0; c < 9; c++) units.push([...Array(9).keys()].map(r => r * 9 + c));
+  for (let b = 0; b < 9; b++) units.push([...Array(9).keys()].map(k => (Math.floor(b / 3) * 3 + Math.floor(k / 3)) * 9 + (b % 3) * 3 + k % 3));
+  const peers = [...Array(81).keys()].map(i => [...new Set(units.filter(u => u.includes(i)).flat())].filter(j => j !== i));
+  const bits = m => { let n = 0; while (m) { n += m & 1; m >>= 1; } return n; };
+  // known right now = a naked or hidden single for that cell, after the usual eliminations (no other cell is filled first)
+  return function knows(board, target) {
+    const v = board.map(x => +x || 0), cand = Array(81).fill(0x3FE);
+    for (let i = 0; i < 81; i++) if (v[i]) { cand[i] = 0; for (const j of peers[i]) cand[j] &= ~(1 << v[i]); }
+    const single = () => {
+      if (bits(cand[target]) === 1) return true;
+      for (const u of units) if (u.includes(target)) for (let d = 1; d <= 9; d++)
+        if (cand[target] & (1 << d) && u.every(i => i === target || v[i] !== d && !(cand[i] & (1 << d)))) return true;
+      return false;
+    };
+    for (let round = 0; round < 20; round++) {
+      if (single()) return true;
+      let moved = false;
+      for (const u of units) for (let d = 1; d <= 9; d++) {  // pointing / claiming
+        const at = u.filter(i => !v[i] && cand[i] & (1 << d)); if (at.length < 2) continue;
+        for (const w of units) if (w !== u && at.every(i => w.includes(i))) for (const j of w) if (!u.includes(j) && !v[j] && cand[j] & (1 << d)) { cand[j] &= ~(1 << d); moved = true; }
+      }
+      for (const u of units) {  // naked pairs
+        const pr = u.filter(i => !v[i] && bits(cand[i]) === 2);
+        for (let a = 0; a < pr.length; a++) for (let b = a + 1; b < pr.length; b++) if (cand[pr[a]] === cand[pr[b]])
+          for (const j of u) if (j !== pr[a] && j !== pr[b] && !v[j] && cand[j] & cand[pr[a]]) { cand[j] &= ~cand[pr[a]]; moved = true; }
+      }
+      if (!moved) return false;
+    }
+    return single();
+  };
+})();
+// which correct entries had no visible reason; null when the game can't be judged this way (killer)
+function suspOf(g, pz, sol, moves) {
+  if (!pz || !sol || g?.cages || g?.settings?.kind === 'killer') return null;
+  const b = pz.split(''), idx = new Set(); let n = 0;
+  moves.forEach((m, k) => {
+    if (m.v && String(m.v) === sol[m.c] && b[m.c] === '.') { n++; if (!HU(b, m.c)) idx.add(k); }
+    b[m.c] = m.v ? String(m.v) : '.';
+  });
+  return { n, s: idx.size, idx, flag: idx.size >= 5 && idx.size >= n * 0.1 };  // people rarely hit more than 1-2 such cells
+}
+const SUSC = {};  // gid/pid -> analysis
+async function suspOfRun(r, pid) {
+  const key = `${r.gid}/${pid}`; if (key in SUSC) return SUSC[key];
+  try {
+    const g = (await get(ref(db, `games/${r.room}/${r.gid}`))).val(); if (!g) return SUSC[key] = null;
+    const raw = (await get(ref(db, `moves/${r.room}/${r.gid}/${pid}`))).val() || {};
+    const pz = g.puz?.[pid] || g.puzzle, sol = g.sol || SD.solveStr(g.puzzle);
+    return SUSC[key] = suspOf(g, pz, sol, Object.keys(raw).sort().map(k => raw[k]));
+  } catch (e) { return null; }
+}
+
 // ---------- replay ----------
 async function openReplay(gid, pid, room = S.room, game = null, back = null) {
   const g = game || S.games[gid]; if (!g) return;
@@ -2935,7 +2999,7 @@ async function openReplay(gid, pid, room = S.room, game = null, back = null) {
   const moves = Object.keys(raw).sort().map(k => raw[k]);
   const pz = g.puz?.[pid] || g.puzzle, sol = g.sol || SD.solveStr(g.puzzle), res = g.results?.[pid];
   const max = Math.max(moves.length ? moves[moves.length - 1].t : 0, res?.pureSec || 0, 1);
-  S.rp = { g, pz, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0, back };
+  S.rp = { g, pz, name: g.players?.[pid]?.name || res?.name || '', moves, sol, t: 0, max, playing: false, speed: 1, last: 0, back, sus: suspOf(g, pz, sol, moves) };
   $ov.style.display = 'block';
   drawReplay(true);
 }
@@ -2947,16 +3011,18 @@ function replayBoard() {
 function drawReplay(full) {
   const rp = S.rp; if (!rp) return;
   if (full) {
-    const ticks = rp.moves.filter(m => m.v && String(m.v) !== rp.sol[m.c]).map(m => `<i style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>`).join('');
+    const ticks = rp.moves.filter(m => m.v && String(m.v) !== rp.sol[m.c]).map(m => `<i style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>`).join('')
+      + rp.moves.filter((m, k) => rp.sus?.idx.has(k)).map(m => `<i class="su" style="left:${(m.t / rp.max * 100).toFixed(2)}%"></i>`).join('');
     $ov.innerHTML = `<div class="in"><div class="top"><b>${esc(rp.name)} 리플레이</b><button class="sm" data-rp="close">닫기</button></div>
       <div id="rpBoard"></div>
       <div class="track">${ticks}</div>
       <input type="range" id="rpRange" min="0" max="${rp.max}" step="0.1" value="${rp.t}">
       <div class="row"><button data-rp="play" id="rpPlay">재생</button><span id="rpTime" class="timer"></span><button data-rp="speed" id="rpSpeed">${rp.speed}x</button></div>
-      <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.</p></div>`;
+      <p class="muted">빨간 눈금은 오답을 넣은 순간입니다.${rp.sus?.s ? `<br><span style="color:#f08c00">●</span> 주황 눈금·점은 그 순간 논리로 알 수 없던 칸을 맞힌 입력이에요 (${rp.sus.s}/${rp.sus.n}칸)${rp.sus.flag ? ' · 🤖 의심' : ''}` : ''}</p></div>`;
     document.getElementById('rpRange').oninput = e => { rp.t = +e.target.value; drawReplay(false); };
   }
-  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.pz || rp.g.puzzle, { sol: rp.sol, cages: rp.g.cages });
+  const susCells = new Set(); rp.moves.forEach((m, k) => { if (m.t <= rp.t) { if (rp.sus?.idx.has(k)) susCells.add(m.c); else if (m.c != null) susCells.delete(m.c); } });
+  document.getElementById('rpBoard').innerHTML = boardHTML(replayBoard(), rp.pz || rp.g.puzzle, { sol: rp.sol, cages: rp.g.cages, sus: susCells });
   document.getElementById('rpTime').textContent = fmt(rp.t) + ' / ' + fmt(rp.max);
   document.getElementById('rpRange').value = rp.t;
   document.getElementById('rpPlay').textContent = rp.playing ? '일시정지' : '재생';
